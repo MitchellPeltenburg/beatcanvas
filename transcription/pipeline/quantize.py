@@ -25,6 +25,22 @@ class QuantizedScore:
     beats_per_bar: int
     bpm: float
     measures: list                                          # list of lists of Beat
+    grid: np.ndarray = None                                 # beat times (s), extended to cover all hits
+    first_beat: int = 0                                     # grid index where measure 1 starts
+
+    def onset_times(self):
+        """Where each written note falls in the audio: {Drum: [seconds]}."""
+        times = defaultdict(list)
+        beat_numbers = np.arange(len(self.grid))
+        for m, beats in enumerate(self.measures):
+            for b, beat in enumerate(beats):
+                index = self.first_beat + m * self.beats_per_bar + b
+                for slots in beat.voices.values():
+                    for tick, drums in slots.items():
+                        t = float(np.interp(index + tick / TICKS_PER_BEAT, beat_numbers, self.grid))
+                        for drum in drums:
+                            times[drum].append(t)
+        return times
 
 
 def _extend_beats(beats, first_time, last_time):
@@ -104,4 +120,5 @@ def quantize(events, beats, downbeats, drum_map):
                 slot = subdivisions - 1
             target.voices[drum.voice][slot * step].add(drum)
 
-    return QuantizedScore(beats_per_bar=bpb, bpm=round(60.0 / ibi, 1), measures=measures)
+    return QuantizedScore(beats_per_bar=bpb, bpm=round(60.0 / ibi, 1), measures=measures,
+                          grid=grid, first_beat=phase + first_bar * bpb)
