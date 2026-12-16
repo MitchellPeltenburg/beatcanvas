@@ -8,24 +8,43 @@ from pathlib import Path
 
 MUSESCORE = os.environ.get('MUSESCORE_PATH', 'E:/bin/MuseScore3.exe')
 
+# MuseScore stores its drumset as bank-select MSB 1 (= bank 128, where the
+# soundfont keeps its drum kits). The command-line audio export reads that as
+# bank 1, which doesn't exist, and falls back to Grand Piano. Spelling out the
+# LSB as well makes it select the drum kit.
+DRUM_BANK = '<controller ctrl="0" value="1"/>'
+DRUM_BANK_FIXED = '<controller ctrl="0" value="1"/>\n          <controller ctrl="32" value="0"/>'
 
-def render(musicxml_path, out_dir, formats=('pdf', 'png', 'mid', 'mp3')):
-    """Export musicxml_path to each format in one MuseScore launch; returns the files made."""
-    musicxml_path = Path(musicxml_path)
-    out_dir = Path(out_dir)
-    stem = musicxml_path.stem
-    outputs = [str(out_dir / f'{stem}.{fmt}') for fmt in formats]
 
+def _musescore(jobs):
     with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as job:
-        json.dump([{'in': str(musicxml_path), 'out': outputs}], job)
+        json.dump(jobs, job)
     try:
         subprocess.run([MUSESCORE, '-j', job.name], check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
     finally:
         os.unlink(job.name)
 
+
+def _fix_drum_playback(mscx_path):
+    text = mscx_path.read_text(encoding='utf-8')
+    if '<useDrumset>1</useDrumset>' in text and DRUM_BANK_FIXED not in text:
+        mscx_path.write_text(text.replace(DRUM_BANK, DRUM_BANK_FIXED), encoding='utf-8')
+
+
+def render(musicxml_path, out_dir, formats=('pdf', 'png', 'mid', 'mp3')):
+    """Export musicxml_path to each format; returns the files made (plus the .mscx)."""
+    musicxml_path = Path(musicxml_path)
+    out_dir = Path(out_dir)
+    stem = musicxml_path.stem
+
+    mscx_path = out_dir / f'{stem}.mscx'
+    _musescore([{'in': str(musicxml_path), 'out': str(mscx_path)}])
+    _fix_drum_playback(mscx_path)
+    _musescore([{'in': str(mscx_path), 'out': [str(out_dir / f'{stem}.{fmt}') for fmt in formats]}])
+
     # PNG export writes one file per page: score-1.png, score-2.png, ...
-    made = {}
+    made = {'mscx': mscx_path}
     for fmt in formats:
         if fmt == 'png':
             made['png'] = sorted(out_dir.glob(f'{stem}-*.png'),

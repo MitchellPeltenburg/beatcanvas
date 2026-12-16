@@ -70,7 +70,7 @@ def index(request):
         context['pages'] = [_media_url(p) for p in result.get('png', [])]
         context['downloads'] = [
             (label, _media_url(result[key]))
-            for key, label in [('pdf', 'PDF'), ('musicxml', 'MusicXML (open in MuseScore)'),
+            for key, label in [('pdf', 'PDF'), ('mscx', 'MuseScore file'), ('musicxml', 'MusicXML'),
                                ('mid', 'MIDI'), ('raw_midi', 'Raw hits MIDI (unquantized)')]
             if result.get(key)
         ]
