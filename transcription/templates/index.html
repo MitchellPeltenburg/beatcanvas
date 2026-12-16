@@ -5,31 +5,89 @@ Beat Canvas
 {% endblock %}
 
 {% block content %}
-<div class="container mt-5">
+<div class="container mt-5 mb-5">
   <div class="row">
-    <div class="col-md-8 offset-md-2">
+    <div class="col-lg-10 offset-lg-1">
       <h2 class="mb-4 text-center">Drum Track Transcription</h2>
-      <form method="post" enctype="multipart/form-data" class="mb-3" id="file-upload-form">
+
+      <form method="post" enctype="multipart/form-data" class="mb-4" id="file-upload-form">
         {% csrf_token %}
         <div class="mb-3">
-          <label for="InputFile" class="form-label">File input</label>
-          <input type="file" class="form-control" name="audio_file" id="InputFile" accept=".wav">
-          <div id="fileHelp" class="form-text">Choose an isolated drum track to transcribe!</div>
+          <label for="InputFile" class="form-label">Song</label>
+          <input type="file" class="form-control" name="audio_file" id="InputFile" accept="audio/*" required>
+          <div class="form-text">Any song (WAV, MP3, FLAC...). The drums are separated out automatically.</div>
+        </div>
+        <div class="row mb-3">
+          <div class="col-md-6">
+            <label for="engine" class="form-label">Engine</label>
+            <select class="form-select" name="engine" id="engine">
+              <option value="new" {% if engine != 'legacy' %}selected{% endif %}>New: Demucs + ADTOF + beat_this</option>
+              <option value="legacy" {% if engine == 'legacy' %}selected{% endif %}>Capstone (2024) model</option>
+            </select>
+          </div>
+          <div class="col-md-6 d-flex align-items-end">
+            <div class="form-check">
+              <input class="form-check-input" type="checkbox" name="isolated" id="isolated" {% if not separate %}checked{% endif %}>
+              <label class="form-check-label" for="isolated">Already an isolated drum track (skip separation)</label>
+            </div>
+          </div>
         </div>
         <div class="text-center">
-          <button type="submit" class="btn btn-primary">Submit</button>
-        </div>
-        <div>
-        <audio controls>
-          <source src="media/output.wav" type="audio/wav">
-          Your browser does not support the audio element.
-        </audio>
+          <button type="submit" class="btn btn-primary" id="submit-btn">Transcribe</button>
+          <div class="form-text mt-2 d-none" id="working">Working... a full song takes a minute or two.</div>
         </div>
       </form>
-      <div align="left">
-        <img alt="Image Goes Here" src="media/output-1.png" height="100%" width="100%" />
-      </div>
+
+      {% if error %}
+        <div class="alert alert-danger">{{ error }}</div>
+      {% endif %}
+
+      {% if pages or downloads %}
+        <hr>
+        <h4 class="mb-1">{{ title }}</h4>
+        <p class="text-muted small mb-3">
+          {% if summary.bpm %}{{ summary.bpm }} BPM &middot; {{ summary.beats_per_bar }}/4 &middot; {{ summary.measures }} bars &middot; {% endif %}
+          finished in {{ elapsed }} s
+        </p>
+
+        {% if summary.hits %}
+          <p class="small mb-3">
+            {% for name, count in summary.hits.items %}<span class="badge bg-secondary me-1">{{ name }}: {{ count }}</span>{% endfor %}
+          </p>
+        {% endif %}
+
+        <div class="mb-3">
+          {% for label, url in downloads %}
+            <a class="btn btn-outline-secondary btn-sm me-1 mb-1" href="{{ url }}" download>{{ label }}</a>
+          {% endfor %}
+        </div>
+
+        <div class="row mb-3">
+          {% if score_audio %}
+            <div class="col-md-6">
+              <div class="small text-muted">Score played back by MuseScore</div>
+              <audio controls class="w-100" src="{{ score_audio }}"></audio>
+            </div>
+          {% endif %}
+          {% if stem_audio %}
+            <div class="col-md-6">
+              <div class="small text-muted">Separated drum stem</div>
+              <audio controls class="w-100" src="{{ stem_audio }}"></audio>
+            </div>
+          {% endif %}
+        </div>
+
+        {% for page in pages %}
+          <img class="img-fluid border mb-3" alt="Score page {{ forloop.counter }}" src="{{ page }}">
+        {% endfor %}
+      {% endif %}
     </div>
   </div>
 </div>
+<script>
+  document.getElementById('file-upload-form').addEventListener('submit', function () {
+    document.getElementById('submit-btn').disabled = true;
+    document.getElementById('working').classList.remove('d-none');
+  });
+</script>
 {% endblock %}

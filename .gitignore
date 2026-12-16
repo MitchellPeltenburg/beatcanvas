@@ -1,0 +1,6 @@
+venv/
+.venv/
+__pycache__/
+media/jobs/
+media/test_runs/
+media/cli_output/

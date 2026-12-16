@@ -1,0 +1,71 @@
+"""The three pretrained models: Demucs (separation), ADTOF (drums), beat_this (beats).
+
+Each is loaded once per process and reused, since loading takes several seconds.
+"""
+
+from functools import lru_cache
+
+import numpy as np
+import torch
+
+SAMPLE_RATE = 44100
+DEVICE = 'cuda' if torch.cuda.is_available() else 'cpu'
+
+
+@lru_cache(maxsize=None)
+def _separator(model_name):
+    from demucs.api import Separator
+    return Separator(model=model_name, device=DEVICE, progress=False)
+
+
+def separate_drums(audio, model_name='htdemucs_ft'):
+    """Return the drum stem of a (channels, samples) song at SAMPLE_RATE."""
+    separator = _separator(model_name)
+    wav = torch.from_numpy(audio)
+    if wav.shape[0] == 1:
+        wav = wav.repeat(2, 1)
+    _, stems = separator.separate_tensor(wav, SAMPLE_RATE)
+    return stems['drums'].cpu().numpy()
+
+
+@lru_cache(maxsize=None)
+def _adtof():
+    from adtof_pytorch import (calculate_n_bins, create_frame_rnn_model,
+                               get_default_weights_path, load_pytorch_weights)
+    from adtof_pytorch.audio import create_adtof_processor
+
+    model = create_frame_rnn_model(calculate_n_bins())
+    model = load_pytorch_weights(model, get_default_weights_path(), strict=False)
+    model.eval().to(DEVICE)
+    return model, create_adtof_processor()
+
+
+def drum_activations(audio):
+    """Frame-wise (100 fps) probabilities for ADTOF's 5 classes, shape (frames, 5)."""
+    model, processor = _adtof()
+    mono = audio.mean(axis=0) if audio.ndim == 2 else audio
+    spec = processor.apply_filterbank(processor.compute_stft(mono.astype(np.float32)))
+    x = torch.from_numpy(spec.T[None, :, :, None]).float().to(DEVICE)
+    with torch.no_grad():
+        return model(x)[0].cpu().numpy()
+
+
+def drum_events(activations, thresholds=None):
+    """Peak-pick activations into {adtof_midi_note: [onset times in seconds]}."""
+    from adtof_pytorch import FRAME_RNN_THRESHOLDS, LABELS_5, PeakPicker
+
+    picker = PeakPicker(thresholds=thresholds or FRAME_RNN_THRESHOLDS, fps=100)
+    return picker.pick(activations, labels=LABELS_5)[0]
+
+
+@lru_cache(maxsize=None)
+def _beat_tracker():
+    from beat_this.inference import Audio2Beats
+    return Audio2Beats(checkpoint_path='final0', device=DEVICE, dbn=False)
+
+
+def track_beats(audio):
+    """Beat and downbeat times (seconds) of a (channels, samples) song."""
+    mono = audio.mean(axis=0) if audio.ndim == 2 else audio
+    beats, downbeats = _beat_tracker()(mono, SAMPLE_RATE)
+    return np.asarray(beats, dtype=float), np.asarray(downbeats, dtype=float)
