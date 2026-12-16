@@ -1,0 +1,36 @@
+# Tested on Windows 11, Python 3.13, with an NVIDIA GTX 1070 (also runs on CPU, slower).
+# PyTorch comes from its own index: the CUDA 12.6 build supports GPUs from the
+# GTX 900 series up to RTX 40-series. For an RTX 50-series card use the cu128
+# index instead (see README).
+--extra-index-url https://download.pytorch.org/whl/cu126
+torch==2.11.0+cu126
+torchaudio==2.11.0+cu126
+
+# Web app
+Django==4.2.30
+django-bootstrap-v5==1.0.11
+
+# Pipeline: separation, drum transcription, beat tracking, notation
+demucs==4.1.0
+adtof-pytorch @ git+https://github.com/xavriley/ADTOF-pytorch@85c192e78f716ea0b111cc8a5ee4a8f6a3a4f8a9
+beat-this==1.1.0
+einops==0.8.2
+rotary-embedding-torch==0.9.2
+soxr==1.1.0
+tqdm==4.70.2
+librosa==1.0.0
+soundfile==0.14.0
+numpy==2.5.3
+pretty_midi==0.2.11.post0
+mido==1.3.3
+music21==10.5.0
+
+# Original 2024 capstone model (the "Capstone" engine option)
+tensorflow==2.21.0
+keras==3.15.1
+
+# Evaluation and the training script
+mir_eval==0.8.2
+matplotlib==3.11.2
+seaborn==0.13.2
+ipython==9.17.1

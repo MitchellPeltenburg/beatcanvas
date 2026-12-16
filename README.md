@@ -1,9 +1,66 @@
-﻿Required Packages:
-music21
-librosa
-numpy
-tensorflow
-seaborn
-matplotlib
-keras
-IPython
+﻿# Beat Canvas
+
+Turns a song into drum sheet music. Upload any track (a full mix or an isolated
+drum recording) and get a drum score as PDF, MuseScore file, MusicXML, MIDI and
+audio playback.
+
+1. **Separate**: [Demucs](https://github.com/adefossez/demucs) pulls the drum stem out of the mix
+2. **Transcribe**: [ADTOF](https://github.com/MZehren/ADTOF) ([PyTorch port](https://github.com/xavriley/ADTOF-pytorch)) detects kick, snare, toms, hi-hat and cymbals, including simultaneous hits
+3. **Beats**: [beat_this](https://github.com/CPJKU/beat_this) finds beats and bar lines
+4. **Notate**: hits are snapped to a 16th/triplet grid and written as a two-voice drum part
+5. **Render**: MuseScore exports the score
+
+Started as a 2024 capstone project; the original single-hit CNN is still
+available as the "Capstone" engine on the upload page for comparison.
+
+## Setup (Windows)
+
+You need:
+
+- **Python 3.13** (3.11 and 3.12 should also work) from python.org
+- **Git**, because one package installs from GitHub
+- **MuseScore 3** ([3.6.2](https://github.com/musescore/MuseScore/releases/tag/v3.6.2)). It's found automatically in `C:\Program Files\MuseScore 3`; otherwise set `MUSESCORE_PATH` to `MuseScore3.exe`. MuseScore 4 is untested.
+- Optional: an NVIDIA GPU. Without one everything runs on the CPU, just slower.
+
+From the repo folder:
+
+```
+py -3.13 -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+The PyTorch download is about 2.5 GB. For an **RTX 50-series** GPU, change
+`cu126` to `cu128` in `requirements.txt` first. On a machine with no NVIDIA GPU
+you can change it to `cpu` for a much smaller download.
+
+## Running the web app
+
+```
+.venv\Scripts\python.exe manage.py runserver
+```
+
+Then open http://127.0.0.1:8000. Startup takes about 30 seconds while
+TensorFlow loads. The first transcription downloads about 400 MB of model
+weights (Demucs and beat_this), which are then cached in your user folder.
+
+A full song takes roughly 1 to 2 minutes on a GPU. Results are saved under
+`media/jobs/`.
+
+## Command line
+
+```
+.venv\Scripts\python.exe -m transcription.pipeline "song.mp3" -o media/cli_output
+```
+
+Add `--no-separate` for a track that is already drums only.
+
+## Accuracy
+
+`evaluation/` scores the pipeline against hand-annotated songs; see
+[evaluation/README.md](evaluation/README.md). Current results on MDB-Drums
+(onset F-measure, 50 ms): **0.84** for detected hits and **0.81** for the
+written score, against 0.37 for the 2024 capstone model.
+
+## Licences
+
+ADTOF and the MDB-Drums dataset are CC BY-NC-SA 4.0 (non-commercial).

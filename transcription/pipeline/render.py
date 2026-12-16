@@ -2,11 +2,26 @@
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
-MUSESCORE = os.environ.get('MUSESCORE_PATH', 'E:/bin/MuseScore3.exe')
+_MUSESCORE_CANDIDATES = [
+    'C:/Program Files/MuseScore 3/bin/MuseScore3.exe',
+    'C:/Program Files (x86)/MuseScore 3/bin/MuseScore3.exe',
+    'E:/bin/MuseScore3.exe',
+]
+
+
+def _find_musescore():
+    if os.environ.get('MUSESCORE_PATH'):
+        return os.environ['MUSESCORE_PATH']
+    found = next((p for p in _MUSESCORE_CANDIDATES if Path(p).exists()), None)
+    return found or shutil.which('MuseScore3') or shutil.which('mscore') or _MUSESCORE_CANDIDATES[0]
+
+
+MUSESCORE = _find_musescore()
 
 # MuseScore stores its drumset as bank-select MSB 1 (= bank 128, where the
 # soundfont keeps its drum kits). The command-line audio export reads that as
