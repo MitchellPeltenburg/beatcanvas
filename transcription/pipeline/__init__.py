@@ -4,7 +4,8 @@
     2. transcribe ADTOF finds every hit of each drum, frame by frame (multi-label,
                   so simultaneous hits like kick + crash are separate detections)
     3. beats      beat_this finds beats and downbeats on the full mix
-    4. quantize   hits are snapped to a 16th / triplet / swung-8th grid inside each beat
+    4. quantize   bars and tempo markings follow the tracked downbeats/beats; hits are
+                  snapped to a 16th / triplet / swung-8th grid inside each beat
     5. notate     MusicXML drum part, rendered by MuseScore to PDF/PNG/MIDI/audio
 """
 
@@ -91,6 +92,8 @@ def transcribe_song(audio_path, out_dir, separate=True, demucs_model='htdemucs_f
         'feel': (f"{swing_label(score.swing).lower()} ({round(score.swing.ratio * 100)}%)"
                  if score.swing else 'straight'),
         'measures': len(score.measures),
+        'time_signature_changes': sum(len(a) != len(b) for a, b in zip(score.measures, score.measures[1:])),
+        'tempo_changes': len(score.tempos) - 1,
         'seconds': seconds,
     }
     (out_dir / 'summary.json').write_text(json.dumps(summary, indent=2))

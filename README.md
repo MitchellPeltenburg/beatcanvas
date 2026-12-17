@@ -7,7 +7,7 @@ audio playback.
 1. **Separate**: [Demucs](https://github.com/adefossez/demucs) pulls the drum stem out of the mix
 2. **Transcribe**: [ADTOF](https://github.com/MZehren/ADTOF) ([PyTorch port](https://github.com/xavriley/ADTOF-pytorch)) detects kick, snare, toms, hi-hat and cymbals, including simultaneous hits
 3. **Beats**: [beat_this](https://github.com/CPJKU/beat_this) finds beats and bar lines
-4. **Notate**: hits are snapped to a 16th/triplet grid (or swung 8ths, detected automatically) and written as a two-voice drum part
+4. **Notate**: bars follow the detected downbeats (so odd 3/4 or 2/4 bars and time signature changes are written) and tempo markings follow the beat; hits are snapped to a 16th/triplet grid (or swung 8ths, detected automatically) and written as a two-voice drum part
 5. **Render**: MuseScore exports the score
 
 Started as a 2024 capstone project; the original single-hit CNN is still

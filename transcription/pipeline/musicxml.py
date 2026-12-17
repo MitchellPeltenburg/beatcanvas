@@ -138,30 +138,37 @@ def to_musicxml(score, path, title='Drum Transcription'):
         _sub(midi, 'midi-unpitched', drum.midi + 1)   # MusicXML counts from 1
 
     part = _sub(root, 'part', id='P1')
-    measure_ticks = TICKS_PER_BEAT * score.beats_per_bar
-    for number, beats in enumerate(score.measures, start=1):
+    previous_length = None
+    for index, beats in enumerate(score.measures):
+        number = index + 1
         measure = _sub(part, 'measure', number=number)
-        if number == 1:
+        if number == 1 or len(beats) != previous_length:
             attrs = _sub(measure, 'attributes')
-            _sub(attrs, 'divisions', TICKS_PER_BEAT)
-            _sub(_sub(attrs, 'key'), 'fifths', 0)
+            if number == 1:
+                _sub(attrs, 'divisions', TICKS_PER_BEAT)
+                _sub(_sub(attrs, 'key'), 'fifths', 0)
             time = _sub(attrs, 'time')
-            _sub(time, 'beats', score.beats_per_bar)
+            _sub(time, 'beats', len(beats))
             _sub(time, 'beat-type', 4)
-            clef = _sub(attrs, 'clef')
-            _sub(clef, 'sign', 'percussion')
-            _sub(clef, 'line', 2)
+            if number == 1:
+                clef = _sub(attrs, 'clef')
+                _sub(clef, 'sign', 'percussion')
+                _sub(clef, 'line', 2)
+        previous_length = len(beats)
+
+        tempos = score.tempos or {0: score.bpm}
+        if index in tempos:
             direction = _sub(measure, 'direction', placement='above')
             metronome = _sub(_sub(direction, 'direction-type'), 'metronome')
             _sub(metronome, 'beat-unit', 'quarter')
-            _sub(metronome, 'per-minute', round(score.bpm))
-            _sub(direction, 'sound', tempo=score.bpm)
-            if score.swing:
-                swing = _sub(measure, 'direction', placement='above')
-                _sub(_sub(swing, 'direction-type'), 'words', swing_label(score.swing), font_weight='bold')
+            _sub(metronome, 'per-minute', round(tempos[index]))
+            _sub(direction, 'sound', tempo=tempos[index])
+        if number == 1 and score.swing:
+            swing = _sub(measure, 'direction', placement='above')
+            _sub(_sub(swing, 'direction-type'), 'words', swing_label(score.swing), font_weight='bold')
 
         _write_voice(measure, beats, 1)
-        _sub(_sub(measure, 'backup'), 'duration', measure_ticks)
+        _sub(_sub(measure, 'backup'), 'duration', TICKS_PER_BEAT * len(beats))
         _write_voice(measure, beats, 2)
 
     ET.indent(root)

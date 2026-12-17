@@ -4,6 +4,16 @@ Onset times are converted to fractional beat positions by interpolating between
 detected beats, so tempo drift in a live recording doesn't push notes off the
 grid. Each beat is then split into either 16ths or triplet 8ths, whichever fits
 the onsets inside that beat better.
+
+Bars come from the beat tracker's downbeats, so a song can change time
+signature (an odd 3/4 bar, a 7/8 section), and tempo markings follow the
+tracked beats, so tempo changes are written into the score too.
+
+Swung songs get special treatment: if the offbeat 8ths (or 16ths) consistently
+land late, around 60-70% of the way through the beat, the song is marked as
+swung. Those offbeats are then written as plain 8ths (16ths) under a "Swing"
+marking, the way drum charts are normally written, instead of as a mess of
+dotted rhythms and triplets.
 """
 
 from collections import Counter, defaultdict
@@ -41,11 +51,12 @@ class Swing:
 
 @dataclass
 class QuantizedScore:
-    beats_per_bar: int
-    bpm: float
-    measures: list                                          # list of lists of Beat
+    beats_per_bar: int                                      # the most common bar length
+    bpm: float                                              # the main tempo
+    measures: list                                          # list of lists of Beat; bars can differ in length
     grid: np.ndarray = None                                 # beat times (s), extended to cover all hits
-    first_beat: int = 0                                     # grid index where measure 1 starts
+    measure_starts: list = None                             # grid index where each measure starts
+    tempos: dict = None                                     # {measure index: bpm} wherever a tempo marking goes
     swing: Swing = None
     lag: float = 0.0                                        # how early hits land vs the beat grid (beats)
 
@@ -55,7 +66,7 @@ class QuantizedScore:
         beat_numbers = np.arange(len(self.grid))
         for m, beats in enumerate(self.measures):
             for b, beat in enumerate(beats):
-                index = self.first_beat + m * self.beats_per_bar + b
+                index = self.measure_starts[m] + b
                 for slots in beat.voices.values():
                     for tick, drums in slots.items():
                         pos = self.swing.position(tick) if beat.swung else tick / TICKS_PER_BEAT
@@ -83,15 +94,90 @@ def _extend_beats(beats, first_time, last_time):
     return np.concatenate([before[::-1], beats, after]), len(before), ibi
 
 
-def _meter(beats, downbeats):
-    """Beats per bar and which beat index is a downbeat (phase)."""
-    if len(downbeats) < 2:
-        return 4, 0
-    idx = [int(np.argmin(np.abs(beats - d))) for d in downbeats]
-    gaps = [b - a for a, b in zip(idx, idx[1:]) if 2 <= b - a <= 7]
-    bpb = Counter(gaps).most_common(1)[0][0] if gaps else 4
-    phase = Counter(i % bpb for i in idx).most_common(1)[0][0]
-    return bpb, phase
+# Bar segmentation costs. Every bar line the tracker didn't hear, and every
+# tracker downbeat left inside a bar, costs 1; changing time signature costs
+# more, so an odd bar is only written when it explains the downbeats after it
+# (it shifts them all), while stray downbeats in a messy passage are ignored.
+BAR_LENGTHS = (2, 3, 4, 5, 6, 7)
+BAR_PRIOR = {2: 0.6, 3: 0.3, 4: 0.0, 5: 0.6, 6: 0.6, 7: 0.6}
+MISSED_DOWNBEAT = 1.0
+IGNORED_DOWNBEAT = 1.0
+METER_CHANGE = 3.0
+
+
+def _bars(downbeat_at, heard):
+    """Split grid beats into bars: [(first grid beat, beats in bar)], in order.
+
+    downbeat_at[i]: the tracker put a downbeat on beat i. heard[i]: beat i is
+    inside the tracked range (beats extrapolated past either end carry no
+    evidence either way). Solved exactly with a Viterbi pass over (bar length,
+    position in bar). The first bar may start before beat 0 (a pickup).
+    """
+    states = [(length, pos) for length in BAR_LENGTHS for pos in range(length)]
+    starts = [i for i, (_, pos) in enumerate(states) if pos == 0]
+    ends = [i for i, (length, pos) in enumerate(states) if pos == length - 1]
+    lengths = np.array([length for length, _ in states])
+    positions = np.array([pos for _, pos in states])
+
+    def emission(i):
+        if not heard[i]:
+            return np.zeros(len(states))
+        if downbeat_at[i]:
+            return np.where(positions == 0, 0.0, IGNORED_DOWNBEAT)
+        return np.where(positions == 0, MISSED_DOWNBEAT, 0.0)
+
+    prior = np.array([BAR_PRIOR[length] for length in lengths])
+    cost = prior + emission(0)
+    back = []
+    for i in range(1, len(heard)):
+        new = np.full(len(states), np.inf)
+        came_from = np.zeros(len(states), int)
+        for j, (length, pos) in enumerate(states):
+            if pos + 1 < length:                      # carry on through the bar
+                new[j + 1], came_from[j + 1] = cost[j], j
+        for k in starts:                              # a new bar after any bar's last beat
+            change = np.array([0.0 if lengths[e] == lengths[k] else METER_CHANGE for e in ends])
+            options = cost[ends] + change + prior[k]
+            best = int(np.argmin(options))
+            new[k], came_from[k] = options[best], ends[best]
+        cost = new + emission(i)
+        back.append(came_from)
+
+    path = [int(np.argmin(cost))]
+    for came_from in reversed(back):
+        path.append(int(came_from[path[-1]]))
+    path.reverse()
+
+    bars = []
+    for i, j in enumerate(path):
+        length, pos = states[j]
+        if pos == 0 or i == 0:
+            bars.append((i - pos, length))
+    return bars
+
+
+TEMPO_TOLERANCE = 0.08      # a tempo marking changes when the tempo moves more than 8%...
+TEMPO_SETTLE = 2            # ...and holds steady there for at least 2 bars
+
+
+def _tempo_marks(bar_bpms):
+    """{measure index: bpm} for the opening tempo and each lasting change.
+
+    A new marking needs a run of bars that all differ from the current tempo in
+    the same direction and agree with each other, so bars where the tracker
+    wobbles between tempos don't get markings of their own.
+    """
+    marks = {0: round(float(np.median(bar_bpms[:8])))}
+    current = marks[0]
+    for m in range(1, len(bar_bpms) - TEMPO_SETTLE + 1):
+        run = np.array(bar_bpms[m:m + TEMPO_SETTLE])
+        moved = np.all(run > current * (1 + TEMPO_TOLERANCE)) or np.all(run < current * (1 - TEMPO_TOLERANCE))
+        steady = run.max() <= run.min() * (1 + TEMPO_TOLERANCE)
+        if moved and steady:
+            new = round(float(np.median(bar_bpms[m:m + 4])))
+            if new != current:
+                marks[m] = current = new
+    return marks
 
 
 def _grid_error(fracs, n):
@@ -134,6 +220,39 @@ def _analyse(times, beats):
     grid, _, _ = _extend_beats(beats, times[0], times[-1])
     positions = np.interp(times, grid, np.arange(len(grid)))
     return grid, positions, _detect_swing((positions - _lag(positions % 1)) % 1)
+
+
+def _steady_level(beats):
+    """Keep the beat grid at one metrical level all the way through.
+
+    Beat trackers sometimes slip into counting at double or half speed for a
+    few bars, or throw in a stray extra beat. Left alone, those show up as
+    bogus 6/4 bars and tempo markings that jump between 110 and 220. Beats are
+    brought back to the song's main pulse: beats in double-speed stretches are
+    merged in pairs, stray beats are dropped, and longer gaps (half-speed
+    stretches, or silences where the tracker found no beats at all) are filled
+    in at the surrounding tempo. (A real double-time feel is written at the main tempo with
+    denser notes, as drum charts normally do.) Tempo changes that aren't a
+    factor of two are left as they are.
+    """
+    if len(beats) < 3:
+        return beats
+    ibi = float(np.median(np.diff(beats)))
+    out = [beats[0]]
+    i = 1
+    while i < len(beats):
+        gap = beats[i] - out[-1]
+        if gap < 0.7 * ibi and i + 1 < len(beats):
+            merged = beats[i + 1] - out[-1]
+            if merged < 1.35 * ibi:               # this beat splits a normal beat in two: drop it
+                i += 1
+                continue
+        if gap > 1.6 * ibi:                       # missing beats in between
+            missing = int(round(gap / ibi)) - 1
+            out.extend(out[-1] + gap * np.arange(1, missing + 1) / (missing + 1))
+        out.append(beats[i])
+        i += 1
+    return np.array(out)
 
 
 def _double(beats):
@@ -190,15 +309,24 @@ def quantize(events, beats, downbeats, drum_map):
     onsets.sort(key=lambda o: o[0])
 
     times = np.array([t for t, _ in onsets])
-    beats = np.asarray(beats, float)
+    tracked_beats = beats
+    beats = _steady_level(np.asarray(beats, float))
     grid, positions, swing = _analyse(times, beats)
     if _tracked_at_half_tempo(swing, positions, onsets, beats):
         beats = _double(beats)
         grid, positions, swing = _analyse(times, beats)
 
     grid, offset, ibi = _extend_beats(beats, times[0], times[-1])
-    bpb, phase = _meter(beats, np.asarray(downbeats, float))
-    phase += offset
+    # Only beats the tracker actually reported count as evidence for where bars
+    # start; beats filled in across silences or past either end don't.
+    tracked = np.asarray(tracked_beats, float)
+    heard = np.array([np.min(np.abs(tracked - t)) < 0.25 * ibi for t in grid])
+    downbeat_at = np.zeros(len(grid), bool)
+    for d in np.asarray(downbeats, float):
+        nearest = int(np.argmin(np.abs(grid - d)))
+        if abs(grid[nearest] - d) < 0.25 * ibi:
+            downbeat_at[nearest] = True
+    bars = _bars(downbeat_at, heard)
 
     # A hit just before a beat belongs to that beat, not the end of the previous one.
     by_beat = defaultdict(list)
@@ -209,14 +337,17 @@ def quantize(events, beats, downbeats, drum_map):
             beat, frac = beat + 1, 0.0
         by_beat[beat].append((frac, drum))
 
-    first_bar = (min(by_beat) - phase) // bpb
-    last_bar = (max(by_beat) - phase) // bpb
-    measures = [[Beat() for _ in range(bpb)] for _ in range(last_bar - first_bar + 1)]
+    # Keep the bars from the first hit to the last.
+    first = max(i for i, (start, _) in enumerate(bars) if start <= min(by_beat))
+    last = max(i for i, (start, _) in enumerate(bars) if start <= max(by_beat))
+    bars = bars[first:last + 1]
+    measures = [[Beat() for _ in range(length)] for _, length in bars]
+    where = {start + b: (m, b) for m, (start, length) in enumerate(bars) for b in range(length)}
 
     for beat_index, hits in by_beat.items():
         fracs = np.array([f for f, _ in hits])
-        bar, beat_in_bar = divmod(beat_index - phase, bpb)
-        target = measures[bar - first_bar][beat_in_bar]
+        m, b = where[beat_index]
+        target = measures[m][b]
 
         if swing:
             points, ticks = swing.grid()
@@ -248,5 +379,13 @@ def quantize(events, beats, downbeats, drum_map):
     # dropped beats.
     gaps = np.diff(beats)
     bpm = 60.0 / gaps[np.abs(gaps - ibi) < 0.1 * ibi].mean()
-    return QuantizedScore(beats_per_bar=bpb, bpm=round(bpm, 1), measures=measures,
-                          grid=grid, first_beat=phase + first_bar * bpb, swing=swing)
+
+    bar_bpms = []
+    for start, length in bars:
+        span = grid[max(start, 0):min(start + length, len(grid) - 1) + 1]
+        bar_bpms.append(60.0 / float(np.mean(np.diff(span))) if len(span) > 1 else bpm)
+
+    return QuantizedScore(beats_per_bar=Counter(len(m) for m in measures).most_common(1)[0][0],
+                          bpm=round(bpm, 1), measures=measures, grid=grid,
+                          measure_starts=[start for start, _ in bars], tempos=_tempo_marks(bar_bpms),
+                          swing=swing)
