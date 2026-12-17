@@ -129,6 +129,46 @@ def _detect_swing(fracs):
     return None
 
 
+def _analyse(times, beats):
+    """Hit positions in beats along the (extended) grid, and the song's swing."""
+    grid, _, _ = _extend_beats(beats, times[0], times[-1])
+    positions = np.interp(times, grid, np.arange(len(grid)))
+    return grid, positions, _detect_swing((positions - _lag(positions % 1)) % 1)
+
+
+def _double(beats):
+    """Insert a beat halfway between each pair of tracked beats."""
+    doubled = np.empty(2 * len(beats) - 1)
+    doubled[0::2] = beats
+    doubled[1::2] = (beats[:-1] + beats[1:]) / 2
+    return doubled
+
+
+MAX_DOUBLED_BPM = 260
+
+
+def _tracked_at_half_tempo(swing, positions, onsets, beats):
+    """Whether the beat tracker locked on to every other beat.
+
+    Swing is almost always felt in 8ths. When it shows up as swung 16ths, the
+    usual reason (especially in jazz) is that the tracker is counting half
+    notes, so each swung 8th pair fits in half a tracked beat. The exception is
+    a genuine half-time shuffle, which keeps a heavy backbeat on the tracked
+    beats; that's left alone.
+    """
+    if swing is None or swing.unit != TICKS_PER_BEAT // 4:
+        return False
+    if 2 * 60.0 / float(np.median(np.diff(beats))) > MAX_DOUBLED_BPM:
+        return False
+    snare = np.array([p for p, (_, drum) in zip(positions, onsets) if drum.midi == 38]) % 1
+    if len(snare) >= 8:
+        on_beat = np.mean((snare < 0.1) | (snare > 0.9))
+        half_beat = np.mean(np.abs(snare - 0.5) < 0.1)
+        if on_beat > 0.6 and half_beat < 0.1:
+            return False
+    return True
+
+
 def quantize(events, beats, downbeats, drum_map):
     """events: {class_id: [times]} -> QuantizedScore. Classes missing from drum_map are dropped."""
     onsets = [(t, drum_map[c]) for c, times in events.items() if c in drum_map for t in times]
@@ -136,12 +176,16 @@ def quantize(events, beats, downbeats, drum_map):
         raise ValueError('No drum hits were detected.')
     onsets.sort(key=lambda o: o[0])
 
-    grid, offset, ibi = _extend_beats(np.asarray(beats, float), onsets[0][0], onsets[-1][0])
-    bpb, phase = _meter(np.asarray(beats, float), np.asarray(downbeats, float))
-    phase += offset
+    times = np.array([t for t, _ in onsets])
+    beats = np.asarray(beats, float)
+    grid, positions, swing = _analyse(times, beats)
+    if _tracked_at_half_tempo(swing, positions, onsets, beats):
+        beats = _double(beats)
+        grid, positions, swing = _analyse(times, beats)
 
-    positions = np.interp([t for t, _ in onsets], grid, np.arange(len(grid)))
-    swing = _detect_swing((positions - _lag(positions % 1)) % 1)
+    grid, offset, ibi = _extend_beats(beats, times[0], times[-1])
+    bpb, phase = _meter(beats, np.asarray(downbeats, float))
+    phase += offset
 
     # A hit just before a beat belongs to that beat, not the end of the previous one.
     by_beat = defaultdict(list)
@@ -189,7 +233,7 @@ def quantize(events, beats, downbeats, drum_map):
     # Average of the typical beat gaps: the median alone is rounded to the beat
     # tracker's 20 ms frames, and a plain start-to-end average is thrown off by
     # dropped beats.
-    gaps = np.diff(np.asarray(beats, float))
+    gaps = np.diff(beats)
     bpm = 60.0 / gaps[np.abs(gaps - ibi) < 0.1 * ibi].mean()
     return QuantizedScore(beats_per_bar=bpb, bpm=round(bpm, 1), measures=measures,
                           grid=grid, first_beat=phase + first_bar * bpb, swing=swing)
