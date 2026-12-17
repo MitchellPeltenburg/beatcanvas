@@ -8,7 +8,7 @@ mapping, x noteheads, voices with fixed stem directions) come out exactly right.
 import xml.etree.ElementTree as ET
 
 from .drumkit import ALL_DRUMS
-from .quantize import TICKS_PER_BEAT
+from .quantize import TICKS_PER_BEAT, TICKS_PER_EIGHTH
 
 _Q = TICKS_PER_BEAT
 STRAIGHT = {_Q // 8: ('32nd', 0), _Q // 4: ('16th', 0), 3 * _Q // 8: ('16th', 1), _Q // 2: ('eighth', 0),
@@ -47,7 +47,7 @@ def _instrument_id(drum):
 
 
 def _beat_elements(beat, voice):
-    """(ticks, drums or None for a rest) for one voice in one beat."""
+    """(ticks, drums or None for a rest) for one voice in one beat (or lone 8th)."""
     slots = beat.voices[voice]
     if not slots:
         return []
@@ -56,7 +56,7 @@ def _beat_elements(beat, voice):
     if starts[0] > 0:
         elements.append((starts[0], None))
     for i, start in enumerate(starts):
-        end = starts[i + 1] if i + 1 < len(starts) else TICKS_PER_BEAT
+        end = starts[i + 1] if i + 1 < len(starts) else beat.ticks
         elements.append((end - start, sorted(slots[start], key=lambda d: d.midi)))
     return elements
 
@@ -108,25 +108,26 @@ def _write_rest(measure, ticks, voice, note_type=None, whole_measure=False):
 def _write_voice(measure, beats, voice):
     per_beat = [_beat_elements(b, voice) for b in beats]
     if not any(per_beat):
-        _write_rest(measure, TICKS_PER_BEAT * len(beats), voice, whole_measure=True)
+        _write_rest(measure, sum(b.ticks for b in beats), voice, whole_measure=True)
         return
+    plain_four_four = len(beats) == 4 and all(b.eighths == 2 for b in beats)
 
     i = 0
     while i < len(beats):
         elements = per_beat[i]
         if not elements:
             # Pair empty beats on strong positions into half rests (4/4 only).
-            if len(beats) == 4 and i % 2 == 0 and not per_beat[i + 1]:
+            if plain_four_four and i % 2 == 0 and not per_beat[i + 1]:
                 _write_rest(measure, 2 * TICKS_PER_BEAT, voice, 'half')
                 i += 2
                 continue
-            _write_rest(measure, TICKS_PER_BEAT, voice, 'quarter')
+            _write_rest(measure, beats[i].ticks, voice, 'quarter' if beats[i].eighths == 2 else 'eighth')
             i += 1
             continue
 
         # A voice with a single hit on the beat is a plain quarter, even when the
         # other voice plays triplets in that beat.
-        triplet = beats[i].subdivisions == 3 and elements[0][0] != TICKS_PER_BEAT
+        triplet = beats[i].subdivisions == 3 and elements[0][0] != beats[i].ticks
         for j, (ticks, drums) in enumerate(elements):
             if triplet:
                 mark = 'start' if j == 0 else 'stop' if j == len(elements) - 1 else None
@@ -156,23 +157,24 @@ def to_musicxml(score, path, title='Drum Transcription'):
         _sub(midi, 'midi-unpitched', drum.midi + 1)   # MusicXML counts from 1
 
     part = _sub(root, 'part', id='P1')
-    previous_length = None
+    previous_signature = None
     for index, beats in enumerate(score.measures):
         number = index + 1
         measure = _sub(part, 'measure', number=number)
-        if number == 1 or len(beats) != previous_length:
+        signature = score.signature(index)
+        if signature != previous_signature:
             attrs = _sub(measure, 'attributes')
             if number == 1:
                 _sub(attrs, 'divisions', TICKS_PER_BEAT)
                 _sub(_sub(attrs, 'key'), 'fifths', 0)
             time = _sub(attrs, 'time')
-            _sub(time, 'beats', len(beats))
-            _sub(time, 'beat-type', 4)
+            _sub(time, 'beats', signature[0])
+            _sub(time, 'beat-type', signature[1])
             if number == 1:
                 clef = _sub(attrs, 'clef')
                 _sub(clef, 'sign', 'percussion')
                 _sub(clef, 'line', 2)
-        previous_length = len(beats)
+        previous_signature = signature
 
         tempos = score.tempos or {0: score.bpm}
         if index in tempos:
@@ -186,7 +188,7 @@ def to_musicxml(score, path, title='Drum Transcription'):
             _sub(_sub(swing, 'direction-type'), 'words', swing_label(score.swing), font_weight='bold')
 
         _write_voice(measure, beats, 1)
-        _sub(_sub(measure, 'backup'), 'duration', TICKS_PER_BEAT * len(beats))
+        _sub(_sub(measure, 'backup'), 'duration', sum(b.ticks for b in beats))
         _write_voice(measure, beats, 2)
 
     ET.indent(root)

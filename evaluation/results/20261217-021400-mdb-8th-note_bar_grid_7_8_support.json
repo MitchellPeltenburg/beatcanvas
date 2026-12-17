@@ -1,0 +1,200 @@
+{
+  "label": "8th-note bar grid, 7/8 support",
+  "dataset": "mdb",
+  "commit": "3719998",
+  "window_s": 0.05,
+  "thresholds": null,
+  "tracks": [
+    "80sRock",
+    "Beatles",
+    "BebopJazz",
+    "Britpop",
+    "CoolJazz",
+    "Country1",
+    "Disco",
+    "FreeJazz",
+    "FunkJazz",
+    "FusionJazz",
+    "Gospel",
+    "Grunge",
+    "Hendrix",
+    "LatinJazz",
+    "ModalJazz",
+    "Punk",
+    "Reggae",
+    "Rock",
+    "Rockabilly",
+    "Shadows",
+    "SpeedMetal",
+    "SwingJazz",
+    "Zeppelin"
+  ],
+  "systems": [
+    "pipeline",
+    "notation"
+  ],
+  "descriptions": {
+    "pipeline": "Demucs stem -> ADTOF (what the app transcribes)",
+    "notation": "pipeline hits after snapping to the score grid (what the app writes)"
+  },
+  "results": {
+    "pipeline": {
+      "classes": {
+        "kick": {
+          "tp": 1433,
+          "fp": 104,
+          "fn": 106,
+          "precision": 0.9323,
+          "recall": 0.9311,
+          "f": 0.9317
+        },
+        "snare": {
+          "tp": 1929,
+          "fp": 333,
+          "fn": 725,
+          "precision": 0.8528,
+          "recall": 0.7268,
+          "f": 0.7848
+        },
+        "hihat": {
+          "tp": 2217,
+          "fp": 271,
+          "fn": 422,
+          "precision": 0.8911,
+          "recall": 0.8401,
+          "f": 0.8648
+        },
+        "toms": {
+          "tp": 36,
+          "fp": 32,
+          "fn": 54,
+          "precision": 0.5294,
+          "recall": 0.4,
+          "f": 0.4557
+        },
+        "cymbals": {
+          "tp": 879,
+          "fp": 173,
+          "fn": 123,
+          "precision": 0.8356,
+          "recall": 0.8772,
+          "f": 0.8559
+        }
+      },
+      "overall": {
+        "tp": 6494,
+        "fp": 913,
+        "fn": 1430,
+        "precision": 0.8767,
+        "recall": 0.8195,
+        "f": 0.8472
+      },
+      "per_track_f": {
+        "80sRock": 0.8522,
+        "Beatles": 0.7769,
+        "BebopJazz": 0.57,
+        "Britpop": 0.9592,
+        "CoolJazz": 0.6071,
+        "Country1": 0.764,
+        "Disco": 0.9835,
+        "FreeJazz": 0.8347,
+        "FunkJazz": 0.9572,
+        "FusionJazz": 0.8705,
+        "Gospel": 0.942,
+        "Grunge": 0.9251,
+        "Hendrix": 0.9881,
+        "LatinJazz": 0.8135,
+        "ModalJazz": 0.7893,
+        "Punk": 0.8728,
+        "Reggae": 0.7975,
+        "Rock": 0.9859,
+        "Rockabilly": 0.9895,
+        "Shadows": 0.9529,
+        "SpeedMetal": 0.9315,
+        "SwingJazz": 0.7028,
+        "Zeppelin": 0.903
+      }
+    },
+    "notation": {
+      "classes": {
+        "kick": {
+          "tp": 1410,
+          "fp": 127,
+          "fn": 129,
+          "precision": 0.9174,
+          "recall": 0.9162,
+          "f": 0.9168
+        },
+        "snare": {
+          "tp": 1864,
+          "fp": 364,
+          "fn": 790,
+          "precision": 0.8366,
+          "recall": 0.7023,
+          "f": 0.7636
+        },
+        "hihat": {
+          "tp": 2209,
+          "fp": 279,
+          "fn": 430,
+          "precision": 0.8879,
+          "recall": 0.8371,
+          "f": 0.8617
+        },
+        "toms": {
+          "tp": 35,
+          "fp": 33,
+          "fn": 55,
+          "precision": 0.5147,
+          "recall": 0.3889,
+          "f": 0.443
+        },
+        "cymbals": {
+          "tp": 846,
+          "fp": 206,
+          "fn": 156,
+          "precision": 0.8042,
+          "recall": 0.8443,
+          "f": 0.8238
+        }
+      },
+      "overall": {
+        "tp": 6364,
+        "fp": 1009,
+        "fn": 1560,
+        "precision": 0.8631,
+        "recall": 0.8031,
+        "f": 0.8321
+      },
+      "per_track_f": {
+        "80sRock": 0.8522,
+        "Beatles": 0.7769,
+        "BebopJazz": 0.5564,
+        "Britpop": 0.9592,
+        "CoolJazz": 0.6028,
+        "Country1": 0.764,
+        "Disco": 0.9835,
+        "FreeJazz": 0.7175,
+        "FunkJazz": 0.954,
+        "FusionJazz": 0.8607,
+        "Gospel": 0.94,
+        "Grunge": 0.9231,
+        "Hendrix": 0.9881,
+        "LatinJazz": 0.8135,
+        "ModalJazz": 0.7647,
+        "Punk": 0.8728,
+        "Reggae": 0.7848,
+        "Rock": 0.9859,
+        "Rockabilly": 0.9895,
+        "Shadows": 0.9529,
+        "SpeedMetal": 0.9315,
+        "SwingJazz": 0.6929,
+        "Zeppelin": 0.903
+      }
+    },
+    "beats": {
+      "beat_f": 0.9221,
+      "downbeat_f": 0.8694
+    }
+  }
+}

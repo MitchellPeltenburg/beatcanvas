@@ -5,9 +5,11 @@ detected beats, so tempo drift in a live recording doesn't push notes off the
 grid. Each beat is then split into either 16ths or triplet 8ths, whichever fits
 the onsets inside that beat better.
 
-Bars come from the beat tracker's downbeats, so a song can change time
-signature (an odd 3/4 bar, a 7/8 section), and tempo markings follow the
-tracked beats, so tempo changes are written into the score too.
+Bars are laid out on an 8th-note grid from the beat tracker's downbeats and
+the drums' own repeating patterns, so a song can change time signature (an
+odd 3/4 bar, a 7/4 riff, a 7/8 section whose bar lines fall between beats),
+and tempo markings follow the tracked beats, so tempo changes are written
+into the score too.
 
 Swung songs get special treatment: if the offbeat 8ths (or 16ths) consistently
 land late, around 60-70% of the way through the beat, the song is marked as
@@ -22,13 +24,25 @@ from dataclasses import dataclass, field
 import numpy as np
 
 TICKS_PER_BEAT = 24   # divisible by 8 (32nds), 4 (16ths) and 3 (triplet 8ths)
+TICKS_PER_EIGHTH = TICKS_PER_BEAT // 2
 
 
 @dataclass
 class Beat:
-    subdivisions: int = 4                                   # 4 = 16ths, 8 = 32nds, 3 = triplets
+    """One counting unit of a bar: a quarter-note beat, or a lone 8th (the end of a 7/8 bar)."""
+    subdivisions: int = 4                                   # slots in the unit: 4 = 16ths, 8 = 32nds, 3 = triplets
     voices: dict = field(default_factory=lambda: {1: defaultdict(set), 2: defaultdict(set)})
     swung: bool = False                                     # offbeats are played at the song's swing ratio
+    eighths: int = 2                                        # 2 = a quarter-note beat, 1 = a single 8th
+
+    @property
+    def ticks(self):
+        return self.eighths * TICKS_PER_EIGHTH
+
+
+def time_signature(eighths):
+    """Bar length in 8ths -> (beats, beat type): 8 -> 4/4, 7 -> 7/8, 6 -> 3/4."""
+    return (eighths, 8) if eighths % 2 else (eighths // 2, 4)
 
 
 @dataclass
@@ -51,28 +65,40 @@ class Swing:
 
 @dataclass
 class QuantizedScore:
-    beats_per_bar: int                                      # the most common bar length
     bpm: float                                              # the main tempo
     measures: list                                          # list of lists of Beat; bars can differ in length
-    grid: np.ndarray = None                                 # beat times (s), extended to cover all hits
-    measure_starts: list = None                             # grid index where each measure starts
+    grid: np.ndarray = None                                 # 8th-note times (s), extended to cover all hits
+    measure_starts: list = None                             # grid index (in 8ths) where each measure starts
     tempos: dict = None                                     # {measure index: bpm} wherever a tempo marking goes
     swing: Swing = None
     lag: float = 0.0                                        # how early hits land vs the beat grid (beats)
 
+    def signature(self, m):
+        """Time signature of measure m, e.g. (7, 8)."""
+        return time_signature(sum(beat.eighths for beat in self.measures[m]))
+
+    @property
+    def main_signature(self):
+        return Counter(self.signature(m) for m in range(len(self.measures))).most_common(1)[0][0]
+
+    @property
+    def signature_changes(self):
+        return sum(self.signature(m) != self.signature(m + 1) for m in range(len(self.measures) - 1))
+
     def onset_times(self):
         """Where each written note falls in the audio: {Drum: [seconds]}."""
         times = defaultdict(list)
-        beat_numbers = np.arange(len(self.grid))
+        eighth_numbers = np.arange(len(self.grid))
         for m, beats in enumerate(self.measures):
-            for b, beat in enumerate(beats):
-                index = self.measure_starts[m] + b
+            index = self.measure_starts[m]
+            for beat in beats:
                 for slots in beat.voices.values():
                     for tick, drums in slots.items():
-                        pos = self.swing.position(tick) if beat.swung else tick / TICKS_PER_BEAT
-                        t = float(np.interp(index + pos + self.lag, beat_numbers, self.grid))
+                        pos = 2 * self.swing.position(tick) if beat.swung else tick / TICKS_PER_EIGHTH
+                        t = float(np.interp(index + pos + 2 * self.lag, eighth_numbers, self.grid))
                         for drum in drums:
                             times[drum].append(t)
+                index += beat.eighths
         return times
 
 
@@ -94,85 +120,123 @@ def _extend_beats(beats, first_time, last_time):
     return np.concatenate([before[::-1], beats, after]), len(before), ibi
 
 
-# Bar segmentation costs. Every bar line the tracker didn't hear, and every
-# tracker downbeat left inside a bar, costs 1; changing time signature costs
-# more, so an odd bar is only written when it explains the downbeats after it
-# (it shifts them all), while stray downbeats in a messy passage are ignored.
-BAR_LENGTHS = (2, 3, 4, 5, 6, 7)
-BAR_PRIOR = {2: 0.6, 3: 0.3, 4: 0.0, 5: 0.6, 6: 0.6, 7: 0.6}
+# Bar segmentation, on an 8th-note grid (bar lengths are in 8ths). Every bar
+# line the tracker didn't hear, and every tracker downbeat left inside a bar,
+# costs 1; changing time signature costs more, so an odd bar is only written
+# when it explains the downbeats after it (it shifts them all), while stray
+# downbeats in a messy passage are ignored. The tracker only reports downbeats
+# on beats, so a bar line between beats (after a 7/8 bar) always pays for
+# a missed downbeat and needs the drums to back it.
+BAR_LENGTHS = (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14)       # 2/4 ... 7/4, with 5/8, 7/8, 9/8, 11/8, 13/8
+BAR_PRIOR = {8: 0.0, 6: 0.3, 4: 0.6, 10: 0.6, 12: 0.6, 14: 0.6, 5: 1.0, 7: 1.0, 9: 1.0, 11: 1.0, 13: 1.0}
 MISSED_DOWNBEAT = 1.0
 IGNORED_DOWNBEAT = 1.0
 METER_CHANGE = 3.0
 # The drums vote too. Beat trackers rarely hear anything but 4/4, so a riff
-# that repeats every 3, 5, 6 or 7 beats is the evidence for an odd meter. A bar
-# of such a length earns REPEAT_WEIGHT per beat for each unit by which its
-# pattern repeats better than any 4/4 reading would (repeating every 2, 4 or 8
-# beats) from the same beat, beyond a REPEAT_MARGIN of slack. Ordinary grooves
-# get nothing and are left to the tracker, and so do near-empty passages
-# (breaks, sparse intros), where every repeat length looks alike.
+# that repeats every 3, 5, 6 or 7 beats (or 5, 7, 9... 8ths) is the evidence
+# for an odd meter. A bar of such a length earns REPEAT_WEIGHT per beat for
+# each unit by which its pattern repeats better than any 4/4 reading would
+# (repeating every 2, 4 or 8 beats) from the same point, beyond a REPEAT_MARGIN
+# of slack. Ordinary grooves get nothing and are left to the tracker, and so do
+# near-empty passages (breaks, sparse intros), where every repeat length looks
+# alike.
+# A bar line between beats is a bigger claim, so an odd-8th bar (5/8, 7/8...)
+# must be one of at least three matching bars in a row, as in a real 7/8
+# section, rather than one bar that happens to resemble its neighbour.
 REPEAT_WEIGHT = 3.0
 REPEAT_MARGIN = 0.15
-ODD_LENGTHS = (3, 5, 6, 7)
-EVEN_LAGS = (2, 4, 8)
+ODD_LENGTHS = (5, 6, 7, 9, 10, 11, 12, 13, 14)
+EVEN_LAGS = (4, 8, 16)
 
 
-def _drum_patterns(by_beat, n_beats):
-    """One row per grid beat: which drums play on each 16th of that beat."""
+# Left out of the pattern comparison: a hi-hat keeping straight 8ths makes
+# every repeat length look alike and hides the shape the other drums make.
+TIMEKEEPERS = {42}
+
+
+def _drum_patterns(by_eighth, n_eighths):
+    """One row per 8th: which drums (bar the hi-hat) play on each 16th of it."""
     columns = {}
-    rows = np.zeros((n_beats, 0))
     hits = []
-    for beat, beat_hits in by_beat.items():
-        for frac, drum in beat_hits:
+    for eighth, eighth_hits in by_eighth.items():
+        for frac, drum in eighth_hits:
+            if drum.midi in TIMEKEEPERS:
+                continue
             col = columns.setdefault(drum.midi, len(columns))
-            hits.append((beat, col * 4 + min(int(round(frac * 4)), 3)))
-    rows = np.zeros((n_beats, 4 * max(len(columns), 1)))
-    for beat, col in hits:
-        if 0 <= beat < n_beats:
-            rows[beat, col] = 1.0
+            hits.append((eighth, col * 2 + min(int(round(frac * 2)), 1)))
+    rows = np.zeros((n_eighths, 2 * max(len(columns), 1)))
+    for eighth, col in hits:
+        if 0 <= eighth < n_eighths:
+            rows[eighth, col] = 1.0
     return rows
 
 
 def _repeat_rewards(patterns):
-    """reward[i, L]: how much the drums back a bar of L beats starting on beat i."""
+    """reward[i, L]: how much the drums back a bar of L 8ths starting on 8th i."""
     n = len(patterns)
+    flat = patterns.reshape(n, -1)
 
-    def alike(a, b):
-        norm = np.sqrt(np.sum(a * a) * np.sum(b * b))
-        return float(np.sum(a * b) / norm) if norm else 0.0
+    def alike(bar, other):
+        if len(other) != len(bar):
+            return 0.0
+        norm = np.sqrt(np.sum(bar * bar) * np.sum(other * other))
+        return float(np.sum(bar * other) / norm) if norm else 0.0
 
-    def repeats(length):
+    def repeats(length, run_of_three=False):
         out = np.zeros(n)
         for i in range(n):
-            bar = patterns[i:i + length]
-            if len(bar) < length or bar.sum() < length:     # fewer than one hit per beat
+            bar = flat[i:i + length]
+            if len(bar) < length or bar.sum() < length / 2:   # fewer than one hit per beat
                 continue
-            nxt = patterns[i + length:i + 2 * length]
-            prev = patterns[i - length:i] if i >= length else patterns[:0]
-            out[i] = max(alike(bar, nxt) if len(nxt) == length else 0.0,
-                         alike(prev, bar) if len(prev) == length else 0.0)
+            # how alike this bar is to the bars k bars away
+            near = {k: alike(bar, flat[i + k * length:i + (k + 1) * length]) if i + k * length >= 0 else 0.0
+                    for k in (-2, -1, 1, 2)}
+            if run_of_three:      # this bar and two neighbours on either side, or one each side
+                out[i] = max(min(near[-1], near[1]), min(near[1], near[2]), min(near[-2], near[-1]))
+            else:
+                out[i] = max(near[-1], near[1])
         return out
 
-    four_four = np.max([repeats(lag) for lag in EVEN_LAGS], axis=0)
+    def over_bar(values, length):
+        """Average over the bar's span, so the score describes the passage rather
+        than favouring whichever starting 8th happens to line up best."""
+        return np.convolve(np.append(values, np.zeros(length - 1)), np.ones(length) / length, 'valid')
+
+    four_four_raw = np.max([repeats(lag) for lag in EVEN_LAGS], axis=0)
+    sims_raw = {length: repeats(length, run_of_three=length % 2 == 1) for length in ODD_LENGTHS}
     reward = np.zeros((n, max(BAR_LENGTHS) + 1))
     for length in ODD_LENGTHS:
-        reward[:, length] = REPEAT_WEIGHT * length * np.maximum(0.0, repeats(length) - four_four - REPEAT_MARGIN)
+        four_four = over_bar(four_four_raw, length)
+        sims = {k: over_bar(v, length) for k, v in sims_raw.items()}
+        # A riff that already repeats every half bar is two short bars (7/8 + 7/8),
+        # not one long one (7/4), so the long bar only earns what it adds.
+        baseline = four_four
+        if length // 2 in sims and length % 2 == 0:
+            baseline = np.maximum(baseline, sims[length // 2])
+        reward[:, length] = REPEAT_WEIGHT * (length / 2) * np.maximum(0.0, sims[length] - baseline - REPEAT_MARGIN)
     return reward
 
 
 def _bars(downbeat_at, heard, reward=None):
-    """Split grid beats into bars: [(first grid beat, beats in bar)], in order.
+    """Split the 8th grid into bars: [(first 8th, 8ths in bar)], in order.
 
-    downbeat_at[i]: the tracker put a downbeat on beat i. heard[i]: beat i is
-    inside the tracked range (beats extrapolated past either end carry no
-    evidence either way). reward[i, L]: the drums' support for a bar of L
-    beats starting on beat i. Solved exactly with a Viterbi pass over (bar length,
-    position in bar). The first bar may start before beat 0 (a pickup).
+    downbeat_at[i]: the tracker put a downbeat on 8th i. heard[i]: 8th i is
+    inside the tracked range (8ths extrapolated past either end, or filled in
+    across silences, carry no evidence either way). reward[i, L]: the drums'
+    support for a bar of L 8ths starting on 8th i. Solved exactly with a Viterbi
+    pass over (bar length, position in bar). The first bar may start before the
+    grid (a pickup).
     """
     states = [(length, pos) for length in BAR_LENGTHS for pos in range(length)]
-    starts = [i for i, (_, pos) in enumerate(states) if pos == 0]
-    ends = [i for i, (length, pos) in enumerate(states) if pos == length - 1]
     lengths = np.array([length for length, _ in states])
     positions = np.array([pos for _, pos in states])
+    starts = np.flatnonzero(positions == 0)
+    ends = np.flatnonzero(positions == lengths - 1)
+    inner = np.flatnonzero(positions < lengths - 1)            # states that carry on to pos + 1
+    change = np.where(lengths[starts][:, None] == lengths[ends][None, :], 0.0, METER_CHANGE)
+    prior = np.array([BAR_PRIOR[length] for length in lengths])
+    if reward is None:
+        reward = np.zeros((len(heard), max(BAR_LENGTHS) + 1))
 
     def emission(i):
         if not heard[i]:
@@ -181,22 +245,15 @@ def _bars(downbeat_at, heard, reward=None):
             return np.where(positions == 0, 0.0, IGNORED_DOWNBEAT)
         return np.where(positions == 0, MISSED_DOWNBEAT, 0.0)
 
-    prior = np.array([BAR_PRIOR[length] for length in lengths])
-    if reward is None:
-        reward = np.zeros((len(heard), max(BAR_LENGTHS) + 1))
     cost = prior + emission(0) - np.where(positions == 0, reward[0, lengths], 0.0)
     back = []
     for i in range(1, len(heard)):
         new = np.full(len(states), np.inf)
         came_from = np.zeros(len(states), int)
-        for j, (length, pos) in enumerate(states):
-            if pos + 1 < length:                      # carry on through the bar
-                new[j + 1], came_from[j + 1] = cost[j], j
-        for k in starts:                              # a new bar after any bar's last beat
-            change = np.array([0.0 if lengths[e] == lengths[k] else METER_CHANGE for e in ends])
-            options = cost[ends] + change + prior[k] - reward[i, lengths[k]]
-            best = int(np.argmin(options))
-            new[k], came_from[k] = options[best], ends[best]
+        new[inner + 1], came_from[inner + 1] = cost[inner], inner
+        options = cost[ends][None, :] + change + (prior[starts] - reward[i, lengths[starts]])[:, None]
+        best = options.argmin(axis=1)
+        new[starts], came_from[starts] = options[np.arange(len(starts)), best], ends[best]
         cost = new + emission(i)
         back.append(came_from)
 
@@ -211,6 +268,16 @@ def _bars(downbeat_at, heard, reward=None):
         if pos == 0 or i == 0:
             bars.append((i - pos, length))
     return bars
+
+
+def _eighth_grid(grid, ibi):
+    """Split each beat of the grid into 8ths. A gap of about half a beat (the
+    tracker re-locking after a 7/8 bar) is a single 8th, not two 16ths."""
+    points = [grid[0]]
+    for a, b in zip(grid, grid[1:]):
+        parts = max(1, int(round((b - a) / (ibi / 2))))
+        points.extend(a + (b - a) * np.arange(1, parts + 1) / parts)
+    return np.array(points)
 
 
 TEMPO_TOLERANCE = 0.08      # a tempo marking changes when the tempo moves more than 8%...
@@ -379,39 +446,60 @@ def quantize(events, beats, downbeats, drum_map):
         beats = _double(beats)
         grid, positions, swing = _analyse(times, beats)
 
-    grid, offset, ibi = _extend_beats(beats, times[0], times[-1])
-    # Only beats the tracker actually reported count as evidence for where bars
-    # start; beats filled in across silences or past either end don't.
+    beat_grid, _, ibi = _extend_beats(beats, times[0], times[-1])
+    grid = _eighth_grid(beat_grid, ibi)
+    # Only 8ths around beats the tracker actually reported count as evidence for
+    # where bars start; 8ths filled in across silences or past either end don't.
     tracked = np.asarray(tracked_beats, float)
-    heard = np.array([np.min(np.abs(tracked - t)) < 0.25 * ibi for t in grid])
+    heard = np.array([np.min(np.abs(tracked - t)) < 0.6 * ibi for t in grid])
     downbeat_at = np.zeros(len(grid), bool)
     for d in np.asarray(downbeats, float):
         nearest = int(np.argmin(np.abs(grid - d)))
         if abs(grid[nearest] - d) < 0.25 * ibi:
             downbeat_at[nearest] = True
 
-    # A hit just before a beat belongs to that beat, not the end of the previous one.
-    by_beat = defaultdict(list)
-    for pos, (_, drum) in zip(positions, onsets):
-        beat = int(np.floor(pos))
-        frac = pos - beat
-        if frac >= 0.875:
-            beat, frac = beat + 1, 0.0
-        by_beat[beat].append((frac, drum))
+    # Hits by 8th. One just before an 8th line (within a 32nd) belongs to that
+    # 8th, not the end of the previous one.
+    by_eighth = defaultdict(list)
+    for pos, (_, drum) in zip(np.interp(times, grid, np.arange(len(grid))), onsets):
+        eighth = int(np.floor(pos))
+        frac = pos - eighth
+        if frac >= 0.75:
+            eighth, frac = eighth + 1, 0.0
+        by_eighth[eighth].append((frac, drum))
 
-    bars = _bars(downbeat_at, heard, _repeat_rewards(_drum_patterns(by_beat, len(grid))))
+    bars = _bars(downbeat_at, heard, _repeat_rewards(_drum_patterns(by_eighth, len(grid))))
 
-    # Keep the bars from the first hit to the last.
-    first = max(i for i, (start, _) in enumerate(bars) if start <= min(by_beat))
-    last = max(i for i, (start, _) in enumerate(bars) if start <= max(by_beat))
+    # Keep the bars from the first hit to the last. Each bar is counted in
+    # quarter-note beats, plus a single 8th at the end of an odd-8th bar.
+    first = max(i for i, (start, _) in enumerate(bars) if start <= min(by_eighth))
+    last = max(i for i, (start, _) in enumerate(bars) if start <= max(by_eighth))
     bars = bars[first:last + 1]
-    measures = [[Beat() for _ in range(length)] for _, length in bars]
-    where = {start + b: (m, b) for m, (start, length) in enumerate(bars) for b in range(length)}
+    measures, where = [], {}
+    for m, (start, length) in enumerate(bars):
+        units = [Beat() for _ in range(length // 2)] + ([Beat(eighths=1)] if length % 2 else [])
+        measures.append(units)
+        offset = 0
+        for unit in units:
+            for k in range(unit.eighths):
+                where[start + offset + k] = (unit, k)
+            offset += unit.eighths
 
-    for beat_index, hits in by_beat.items():
+    by_unit = defaultdict(list)
+    for eighth, hits in by_eighth.items():
+        unit, k = where[eighth]
+        by_unit[id(unit)].append((unit, [((k + frac) / unit.eighths, drum) for frac, drum in hits]))
+
+    for entries in by_unit.values():
+        target = entries[0][0]
+        hits = [hit for _, unit_hits in entries for hit in unit_hits]
         fracs = np.array([f for f, _ in hits])
-        m, b = where[beat_index]
-        target = measures[m][b]
+
+        if target.eighths == 1:
+            # A lone 8th: 16ths, or 32nds for a fast figure.
+            subdivisions = 4 if _merges(hits, 2) and not _merges(hits, 4) else 2
+            _place(target, hits, subdivisions)
+            continue
 
         if swing:
             points, ticks = swing.grid()
@@ -433,14 +521,7 @@ def quantize(events, beats, downbeats, drum_map):
         # of the same drum into one note.
         if not triplet and _merges(hits, 4) and not _merges(hits, 8):
             subdivisions = 8
-
-        target.subdivisions = subdivisions
-        step = TICKS_PER_BEAT // subdivisions
-        for frac, drum in hits:
-            slot = int(round(frac * subdivisions))
-            if slot == subdivisions:      # rounded up into the next beat
-                slot = subdivisions - 1
-            target.voices[drum.voice][slot * step].add(drum)
+        _place(target, hits, subdivisions)
 
     # Average of the typical beat gaps: the median alone is rounded to the beat
     # tracker's 20 ms frames, and a plain start-to-end average is thrown off by
@@ -451,9 +532,17 @@ def quantize(events, beats, downbeats, drum_map):
     bar_bpms = []
     for start, length in bars:
         span = grid[max(start, 0):min(start + length, len(grid) - 1) + 1]
-        bar_bpms.append(60.0 / float(np.mean(np.diff(span))) if len(span) > 1 else bpm)
+        bar_bpms.append(30.0 / float(np.mean(np.diff(span))) if len(span) > 1 else bpm)
 
-    return QuantizedScore(beats_per_bar=Counter(len(m) for m in measures).most_common(1)[0][0],
-                          bpm=round(bpm, 1), measures=measures, grid=grid,
+    return QuantizedScore(bpm=round(bpm, 1), measures=measures, grid=grid,
                           measure_starts=[start for start, _ in bars], tempos=_tempo_marks(bar_bpms),
                           swing=swing)
+
+
+def _place(target, hits, subdivisions):
+    """Write hits (fractions of the unit) into a unit split into this many slots."""
+    target.subdivisions = subdivisions
+    step = target.ticks // subdivisions
+    for frac, drum in hits:
+        slot = min(int(round(frac * subdivisions)), subdivisions - 1)    # not past the unit's end
+        target.voices[drum.voice][slot * step].add(drum)

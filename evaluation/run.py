@@ -9,6 +9,7 @@ Results are printed and saved to evaluation/results/ so runs can be compared.
 
 import argparse
 import json
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -118,7 +119,8 @@ def main():
     commit = subprocess.run(['git', 'rev-parse', '--short', 'HEAD'], capture_output=True, text=True).stdout.strip()
     stamp = time.strftime('%Y%m%d-%H%M%S')
     RESULTS_DIR.mkdir(exist_ok=True)
-    out = RESULTS_DIR / f'{stamp}-{args.dataset}{"-" + args.label.replace(" ", "_") if args.label else ""}.json'
+    slug = re.sub(r'[^A-Za-z0-9._-]+', '_', args.label).strip('_')       # labels like "7/8 support" are fine
+    out = RESULTS_DIR / f'{stamp}-{args.dataset}{"-" + slug if slug else ""}.json'
     out.write_text(json.dumps({
         'label': args.label, 'dataset': args.dataset, 'commit': commit, 'window_s': WINDOW,
         'thresholds': thresholds, 'tracks': [t.name for t in tracks], 'systems': wanted,

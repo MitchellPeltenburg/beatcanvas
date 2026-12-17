@@ -88,11 +88,11 @@ def transcribe_song(audio_path, out_dir, separate=True, demucs_model='htdemucs_f
     summary = {
         'hits': {ADTOF_CLASSES[c].name: len(t) for c, t in events.items()},
         'bpm': score.bpm,
-        'beats_per_bar': score.beats_per_bar,
+        'time_signature': '{}/{}'.format(*score.main_signature),
         'feel': (f"{swing_label(score.swing).lower()} ({round(score.swing.ratio * 100)}%)"
                  if score.swing else 'straight'),
         'measures': len(score.measures),
-        'time_signature_changes': sum(len(a) != len(b) for a, b in zip(score.measures, score.measures[1:])),
+        'time_signature_changes': score.signature_changes,
         'tempo_changes': len(score.tempos) - 1,
         'seconds': seconds,
     }
