@@ -58,7 +58,7 @@ Add `--no-separate` for a track that is already drums only.
 
 `evaluation/` scores the pipeline against hand-annotated songs; see
 [evaluation/README.md](evaluation/README.md). Current results on MDB-Drums
-(onset F-measure, 50 ms): **0.84** for detected hits and **0.82** for the
+(onset F-measure, 50 ms): **0.84** for detected hits and **0.83** for the
 written score, against 0.37 for the 2024 capstone model.
 
 ## Licences

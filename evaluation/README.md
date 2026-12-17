@@ -23,6 +23,10 @@ python -m evaluation.run --systems pipeline,notation --thresholds 0.22,0.24,0.32
 python -m evaluation.run --compare
 ```
 
+`--thresholds` are in ADTOF's class order (kick, snare, toms, hi-hat, cymbals);
+the example above is ADTOF's original set. The app's own defaults are
+`THRESHOLDS` in `transcription/pipeline/models.py`.
+
 Systems:
 
 | name | what it measures |

@@ -50,11 +50,20 @@ def drum_activations(audio):
         return model(x)[0].cpu().numpy()
 
 
+# Peak thresholds per class, in ADTOF's order: kick, snare, toms, hi-hat, cymbals.
+# ADTOF ships [0.22, 0.24, 0.32, 0.22, 0.30]. Toms, hi-hat and cymbals were raised
+# after a leave-one-track-out sweep on MDB-Drums (Demucs stems), where the
+# gains held up on unseen tracks; kick and snare didn't, so they're unchanged.
+# Toms stop at 0.40 rather than the sweep's 0.54: that removes most phantom
+# toms while keeping more real fills (only 90 annotated tom hits to go on).
+THRESHOLDS = [0.22, 0.24, 0.40, 0.30, 0.32]
+
+
 def drum_events(activations, thresholds=None):
     """Peak-pick activations into {adtof_midi_note: [onset times in seconds]}."""
-    from adtof_pytorch import FRAME_RNN_THRESHOLDS, LABELS_5, PeakPicker
+    from adtof_pytorch import LABELS_5, PeakPicker
 
-    picker = PeakPicker(thresholds=thresholds or FRAME_RNN_THRESHOLDS, fps=100)
+    picker = PeakPicker(thresholds=thresholds or THRESHOLDS, fps=100)
     return picker.pick(activations, labels=LABELS_5)[0]
 
 
