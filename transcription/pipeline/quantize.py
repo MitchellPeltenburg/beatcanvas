@@ -21,19 +21,19 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-TICKS_PER_BEAT = 12   # divisible by 4 (16ths) and 3 (triplet 8ths)
+TICKS_PER_BEAT = 24   # divisible by 8 (32nds), 4 (16ths) and 3 (triplet 8ths)
 
 
 @dataclass
 class Beat:
-    subdivisions: int = 4                                   # 4 = 16ths, 3 = triplets
+    subdivisions: int = 4                                   # 4 = 16ths, 8 = 32nds, 3 = triplets
     voices: dict = field(default_factory=lambda: {1: defaultdict(set), 2: defaultdict(set)})
     swung: bool = False                                     # offbeats are played at the song's swing ratio
 
 
 @dataclass
 class Swing:
-    unit: int                                               # ticks: 6 = swung 8ths, 3 = swung 16ths
+    unit: int                                               # ticks: TICKS_PER_BEAT // 2 = swung 8ths, // 4 = swung 16ths
     ratio: float                                            # where the offbeat falls within the pair, 0.5 = straight
 
     def position(self, tick):
@@ -184,6 +184,12 @@ def _grid_error(fracs, n):
     return float(np.mean(np.abs(fracs * n - np.round(fracs * n)) / n)) if len(fracs) else 0.0
 
 
+def _merges(hits, subdivisions):
+    """Whether snapping to this grid would put two hits of one drum in the same slot."""
+    slots = [(drum, min(int(round(frac * subdivisions)), subdivisions - 1)) for frac, drum in hits]
+    return len(set(slots)) < len(slots)
+
+
 def _snap(fracs, points):
     """Index of the nearest grid point for each hit, and the mean distance."""
     points = np.append(points, 1.0)
@@ -205,7 +211,7 @@ def _detect_swing(fracs):
     Straight offbeats sit at 0.5 of the pair, swung ones at roughly 0.58-0.72.
     16th swing is checked by folding each beat in half.
     """
-    for unit, folded in ((6, fracs), (3, (fracs * 2) % 1)):
+    for unit, folded in ((TICKS_PER_BEAT // 2, fracs), (TICKS_PER_BEAT // 4, (fracs * 2) % 1)):
         swung = folded[(folded > 0.56) & (folded < 0.74)]
         straight = np.sum(np.abs(folded - 0.5) < 0.04)
         late = np.sum(np.abs(folded - 0.75) < 0.03)       # straight 16ths inside an 8th pair
@@ -365,6 +371,10 @@ def quantize(events, beats, downbeats, drum_map):
         # Only switch to triplets when they clearly fit better than 16ths.
         triplet = err_straight > 0.04 and err_triplet < 0.5 * err_straight
         subdivisions = 3 if triplet else 4
+        # Fast rolls and drags: 32nds, but only where 16ths would merge two hits
+        # of the same drum into one note.
+        if not triplet and _merges(hits, 4) and not _merges(hits, 8):
+            subdivisions = 8
 
         target.subdivisions = subdivisions
         step = TICKS_PER_BEAT // subdivisions

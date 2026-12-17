@@ -10,8 +10,24 @@ import xml.etree.ElementTree as ET
 from .drumkit import ALL_DRUMS
 from .quantize import TICKS_PER_BEAT
 
-STRAIGHT = {3: ('16th', 0), 6: ('eighth', 0), 9: ('eighth', 1), 12: ('quarter', 0)}
-TRIPLET = {4: ('eighth', 0), 8: ('quarter', 0)}
+_Q = TICKS_PER_BEAT
+STRAIGHT = {_Q // 8: ('32nd', 0), _Q // 4: ('16th', 0), 3 * _Q // 8: ('16th', 1), _Q // 2: ('eighth', 0),
+            3 * _Q // 4: ('eighth', 1), 7 * _Q // 8: ('eighth', 2), _Q: ('quarter', 0)}
+TRIPLET = {_Q // 3: ('eighth', 0), 2 * _Q // 3: ('quarter', 0)}
+
+
+def _split(ticks):
+    """A duration as note values: the longest that fits first, then the rest.
+
+    Drum notes don't need their full length, so a gap of, say, five 32nds is
+    written as a dotted 16th followed by a 32nd rest rather than a tie.
+    """
+    parts = []
+    while ticks:
+        part = max(t for t in STRAIGHT if t <= ticks)
+        parts.append(part)
+        ticks -= part
+    return parts
 
 
 def swing_label(swing):
@@ -112,12 +128,14 @@ def _write_voice(measure, beats, voice):
         # other voice plays triplets in that beat.
         triplet = beats[i].subdivisions == 3 and elements[0][0] != TICKS_PER_BEAT
         for j, (ticks, drums) in enumerate(elements):
-            mark = None
-            if triplet and j == 0:
-                mark = 'start'
-            elif triplet and j == len(elements) - 1:
-                mark = 'stop'
-            _write_note(measure, ticks, drums, voice, triplet, mark)
+            if triplet:
+                mark = 'start' if j == 0 else 'stop' if j == len(elements) - 1 else None
+                _write_note(measure, ticks, drums, voice, True, mark)
+                continue
+            first, *rest = _split(ticks)
+            _write_note(measure, first, drums, voice, False, None)
+            for part in rest:
+                _write_note(measure, part, None, voice, False, None)
         i += 1
 
 

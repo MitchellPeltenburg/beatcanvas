@@ -53,10 +53,13 @@ def drum_activations(audio):
 # Peak thresholds per class, in ADTOF's order: kick, snare, toms, hi-hat, cymbals.
 # ADTOF ships [0.22, 0.24, 0.32, 0.22, 0.30]. Toms, hi-hat and cymbals were raised
 # after a leave-one-track-out sweep on MDB-Drums (Demucs stems), where the
-# gains held up on unseen tracks; kick and snare didn't, so they're unchanged.
-# Toms stop at 0.40 rather than the sweep's 0.54: that removes most phantom
-# toms while keeping more real fills (only 90 annotated tom hits to go on).
-THRESHOLDS = [0.22, 0.24, 0.40, 0.30, 0.32]
+# gains held up on unseen tracks. Toms stop at 0.40 rather than the sweep's
+# 0.54: that removes most phantom toms while keeping more real fills (only 90
+# annotated tom hits to go on). Snare is lowered so fast rolls and drags
+# aren't swallowed by the peak picker's moving average (each stroke rises less
+# above it); on MDB-Drums that's neutral overall (more ghost notes caught, a
+# few more false snares) and it recovers 32nd-note fills the default misses.
+THRESHOLDS = [0.22, 0.12, 0.40, 0.30, 0.32]
 
 
 def drum_events(activations, thresholds=None):
