@@ -23,8 +23,8 @@ from .metrics import WINDOW, Tally, beat_scores
 RESULTS_DIR = Path(__file__).parent / 'results'
 
 SYSTEMS = {
-    'pipeline': 'Demucs stem -> ADTOF (what the app transcribes)',
-    'notation': 'pipeline hits after snapping to the score grid (what the app writes)',
+    'pipeline': 'ADTOF on the Demucs stem and the full mix, blended per drum (what the app detects)',
+    'notation': 'pipeline hits after the repetition fill-in and snapping to the score grid (what the app writes)',
     'adtof_mix': 'ADTOF on the full mix, no separation',
     'adtof_drums': 'ADTOF on the real drum-only track (perfect separation)',
     'capstone': '2024 capstone model on the real drum-only track',
@@ -41,14 +41,15 @@ def evaluate(tracks, wanted, thresholds=None, log=print):
         stem = systems.demucs_stem(track, mix) if needs_stem else None
 
         if needs_stem:
-            raw = systems.adtof_raw(stem, thresholds)
+            activations = systems.pipeline_activations(stem, mix)
+            raw = systems.pipeline_raw(activations, thresholds)
             if 'pipeline' in wanted:
                 tallies['pipeline'].add(track.name, track.onsets, systems.by_class(raw))
             if 'notation' in wanted:
                 beats, downbeats = models.track_beats(mix)
                 beat_results.append(beat_scores(track.beats, track.downbeats, beats, downbeats))
                 tallies['notation'].add(track.name, track.onsets,
-                                        systems.notated_events(raw, beats, downbeats))
+                                        systems.notated_events(raw, beats, downbeats, activations, thresholds))
         if 'adtof_mix' in wanted:
             tallies['adtof_mix'].add(track.name, track.onsets, systems.by_class(systems.adtof_raw(mix, thresholds)))
         if 'adtof_drums' in wanted:

@@ -2,7 +2,9 @@
 
     1. separate   Demucs pulls the drum stem out of the full mix
     2. transcribe ADTOF finds every hit of each drum, frame by frame (multi-label,
-                  so simultaneous hits like kick + crash are separate detections)
+                  so simultaneous hits like kick + crash are separate detections),
+                  on the drum stem and on the full mix, blended per drum; hits are
+                  then filled in or dropped where the song's repeated bars disagree
     3. beats      beat_this finds beats and downbeats on the full mix
     4. quantize   bars and tempo markings follow the tracked downbeats/beats; hits are
                   snapped to a 16th / triplet / swung-8th grid inside each beat
@@ -18,7 +20,7 @@ import numpy as np
 import pretty_midi
 import soundfile as sf
 
-from . import models
+from . import consensus, models
 from .drumkit import ADTOF_CLASSES
 from .musicxml import swing_label, to_musicxml
 from .quantize import quantize
@@ -67,12 +69,18 @@ def transcribe_song(audio_path, out_dir, separate=True, demucs_model='htdemucs_f
 
     step('transcribe')
     activations = models.drum_activations(drums)
-    events = models.drum_events(activations)
+    if separate:
+        activations = models.combine_passes(activations, models.drum_activations(mix))
+        thresholds = models.TWO_PASS_THRESHOLDS
+    else:
+        thresholds = models.THRESHOLDS
+    events = models.drum_events(activations, thresholds)
 
     step('beats')
     beats, downbeats = models.track_beats(mix)
 
     step('notate')
+    events = consensus.refine(events, activations, beats, downbeats, thresholds)
     score = quantize(events, beats, downbeats, ADTOF_CLASSES)
     xml_path = out_dir / 'score.musicxml'
     to_musicxml(score, xml_path, title=title or Path(audio_path).stem)

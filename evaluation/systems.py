@@ -4,7 +4,7 @@ import librosa
 import numpy as np
 import soundfile as sf
 
-from transcription.pipeline import models
+from transcription.pipeline import consensus, models
 from transcription.pipeline.drumkit import ADTOF_CLASSES
 from transcription.pipeline.quantize import quantize
 
@@ -34,12 +34,26 @@ def adtof_raw(audio, thresholds=None):
     return models.drum_events(models.drum_activations(audio), thresholds)
 
 
+def pipeline_activations(stem, mix):
+    """ADTOF on the stem and the mix, blended per drum, as the app does."""
+    return models.combine_passes(models.drum_activations(stem), models.drum_activations(mix))
+
+
+def pipeline_raw(activations, thresholds=None):
+    """What the app detects, before bars and repetition come into it."""
+    return models.drum_events(activations, thresholds or models.TWO_PASS_THRESHOLDS)
+
+
 def by_class(raw_adtof_events):
     return {ADTOF_TO_CLASS[c]: t for c, t in raw_adtof_events.items()}
 
 
-def notated_events(raw_adtof_events, beats, downbeats):
-    """Hits as written in the score: snapped to the grid, then mapped back to seconds."""
+def notated_events(raw_adtof_events, beats, downbeats, activations=None, thresholds=None):
+    """Hits as written in the score: refined by repetition (when activations are
+    given), snapped to the grid, then mapped back to seconds."""
+    if activations is not None:
+        raw_adtof_events = consensus.refine(raw_adtof_events, activations, beats, downbeats,
+                                            thresholds or models.TWO_PASS_THRESHOLDS)
     score = quantize(raw_adtof_events, beats, downbeats, ADTOF_CLASSES)
     out = {}
     for drum, times in score.onset_times().items():
