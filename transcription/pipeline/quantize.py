@@ -103,14 +103,69 @@ BAR_PRIOR = {2: 0.6, 3: 0.3, 4: 0.0, 5: 0.6, 6: 0.6, 7: 0.6}
 MISSED_DOWNBEAT = 1.0
 IGNORED_DOWNBEAT = 1.0
 METER_CHANGE = 3.0
+# The drums vote too. Beat trackers rarely hear anything but 4/4, so a riff
+# that repeats every 3, 5, 6 or 7 beats is the evidence for an odd meter. A bar
+# of such a length earns REPEAT_WEIGHT per beat for each unit by which its
+# pattern repeats better than any 4/4 reading would (repeating every 2, 4 or 8
+# beats) from the same beat, beyond a REPEAT_MARGIN of slack. Ordinary grooves
+# get nothing and are left to the tracker, and so do near-empty passages
+# (breaks, sparse intros), where every repeat length looks alike.
+REPEAT_WEIGHT = 3.0
+REPEAT_MARGIN = 0.15
+ODD_LENGTHS = (3, 5, 6, 7)
+EVEN_LAGS = (2, 4, 8)
 
 
-def _bars(downbeat_at, heard):
+def _drum_patterns(by_beat, n_beats):
+    """One row per grid beat: which drums play on each 16th of that beat."""
+    columns = {}
+    rows = np.zeros((n_beats, 0))
+    hits = []
+    for beat, beat_hits in by_beat.items():
+        for frac, drum in beat_hits:
+            col = columns.setdefault(drum.midi, len(columns))
+            hits.append((beat, col * 4 + min(int(round(frac * 4)), 3)))
+    rows = np.zeros((n_beats, 4 * max(len(columns), 1)))
+    for beat, col in hits:
+        if 0 <= beat < n_beats:
+            rows[beat, col] = 1.0
+    return rows
+
+
+def _repeat_rewards(patterns):
+    """reward[i, L]: how much the drums back a bar of L beats starting on beat i."""
+    n = len(patterns)
+
+    def alike(a, b):
+        norm = np.sqrt(np.sum(a * a) * np.sum(b * b))
+        return float(np.sum(a * b) / norm) if norm else 0.0
+
+    def repeats(length):
+        out = np.zeros(n)
+        for i in range(n):
+            bar = patterns[i:i + length]
+            if len(bar) < length or bar.sum() < length:     # fewer than one hit per beat
+                continue
+            nxt = patterns[i + length:i + 2 * length]
+            prev = patterns[i - length:i] if i >= length else patterns[:0]
+            out[i] = max(alike(bar, nxt) if len(nxt) == length else 0.0,
+                         alike(prev, bar) if len(prev) == length else 0.0)
+        return out
+
+    four_four = np.max([repeats(lag) for lag in EVEN_LAGS], axis=0)
+    reward = np.zeros((n, max(BAR_LENGTHS) + 1))
+    for length in ODD_LENGTHS:
+        reward[:, length] = REPEAT_WEIGHT * length * np.maximum(0.0, repeats(length) - four_four - REPEAT_MARGIN)
+    return reward
+
+
+def _bars(downbeat_at, heard, reward=None):
     """Split grid beats into bars: [(first grid beat, beats in bar)], in order.
 
     downbeat_at[i]: the tracker put a downbeat on beat i. heard[i]: beat i is
     inside the tracked range (beats extrapolated past either end carry no
-    evidence either way). Solved exactly with a Viterbi pass over (bar length,
+    evidence either way). reward[i, L]: the drums' support for a bar of L
+    beats starting on beat i. Solved exactly with a Viterbi pass over (bar length,
     position in bar). The first bar may start before beat 0 (a pickup).
     """
     states = [(length, pos) for length in BAR_LENGTHS for pos in range(length)]
@@ -127,7 +182,9 @@ def _bars(downbeat_at, heard):
         return np.where(positions == 0, MISSED_DOWNBEAT, 0.0)
 
     prior = np.array([BAR_PRIOR[length] for length in lengths])
-    cost = prior + emission(0)
+    if reward is None:
+        reward = np.zeros((len(heard), max(BAR_LENGTHS) + 1))
+    cost = prior + emission(0) - np.where(positions == 0, reward[0, lengths], 0.0)
     back = []
     for i in range(1, len(heard)):
         new = np.full(len(states), np.inf)
@@ -137,7 +194,7 @@ def _bars(downbeat_at, heard):
                 new[j + 1], came_from[j + 1] = cost[j], j
         for k in starts:                              # a new bar after any bar's last beat
             change = np.array([0.0 if lengths[e] == lengths[k] else METER_CHANGE for e in ends])
-            options = cost[ends] + change + prior[k]
+            options = cost[ends] + change + prior[k] - reward[i, lengths[k]]
             best = int(np.argmin(options))
             new[k], came_from[k] = options[best], ends[best]
         cost = new + emission(i)
@@ -332,7 +389,6 @@ def quantize(events, beats, downbeats, drum_map):
         nearest = int(np.argmin(np.abs(grid - d)))
         if abs(grid[nearest] - d) < 0.25 * ibi:
             downbeat_at[nearest] = True
-    bars = _bars(downbeat_at, heard)
 
     # A hit just before a beat belongs to that beat, not the end of the previous one.
     by_beat = defaultdict(list)
@@ -342,6 +398,8 @@ def quantize(events, beats, downbeats, drum_map):
         if frac >= 0.875:
             beat, frac = beat + 1, 0.0
         by_beat[beat].append((frac, drum))
+
+    bars = _bars(downbeat_at, heard, _repeat_rewards(_drum_patterns(by_beat, len(grid))))
 
     # Keep the bars from the first hit to the last.
     first = max(i for i, (start, _) in enumerate(bars) if start <= min(by_beat))
