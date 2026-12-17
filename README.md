@@ -7,7 +7,7 @@ audio playback.
 1. **Separate**: [Demucs](https://github.com/adefossez/demucs) pulls the drum stem out of the mix
 2. **Transcribe**: [ADTOF](https://github.com/MZehren/ADTOF) ([PyTorch port](https://github.com/xavriley/ADTOF-pytorch)) detects kick, snare, toms, hi-hat and cymbals, including simultaneous hits
 3. **Beats**: [beat_this](https://github.com/CPJKU/beat_this) finds beats and bar lines
-4. **Notate**: hits are snapped to a 16th/triplet grid and written as a two-voice drum part
+4. **Notate**: hits are snapped to a 16th/triplet grid (or swung 8ths, detected automatically) and written as a two-voice drum part
 5. **Render**: MuseScore exports the score
 
 Started as a 2024 capstone project; the original single-hit CNN is still
@@ -58,7 +58,7 @@ Add `--no-separate` for a track that is already drums only.
 
 `evaluation/` scores the pipeline against hand-annotated songs; see
 [evaluation/README.md](evaluation/README.md). Current results on MDB-Drums
-(onset F-measure, 50 ms): **0.84** for detected hits and **0.81** for the
+(onset F-measure, 50 ms): **0.84** for detected hits and **0.82** for the
 written score, against 0.37 for the 2024 capstone model.
 
 ## Licences

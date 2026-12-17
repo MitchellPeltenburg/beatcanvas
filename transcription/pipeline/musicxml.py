@@ -14,6 +14,11 @@ STRAIGHT = {3: ('16th', 0), 6: ('eighth', 0), 9: ('eighth', 1), 12: ('quarter', 
 TRIPLET = {4: ('eighth', 0), 8: ('quarter', 0)}
 
 
+def swing_label(swing):
+    """Staff text for a swung score; render.py finds it again to set up swing playback."""
+    return 'Swing' if swing.unit == TICKS_PER_BEAT // 2 else 'Swing 16ths'
+
+
 def _sub(parent, tag, text=None, **attrs):
     el = ET.SubElement(parent, tag, {k.replace('_', '-'): str(v) for k, v in attrs.items()})
     if text is not None:
@@ -151,6 +156,9 @@ def to_musicxml(score, path, title='Drum Transcription'):
             _sub(metronome, 'beat-unit', 'quarter')
             _sub(metronome, 'per-minute', round(score.bpm))
             _sub(direction, 'sound', tempo=score.bpm)
+            if score.swing:
+                swing = _sub(measure, 'direction', placement='above')
+                _sub(_sub(swing, 'direction-type'), 'words', swing_label(score.swing), font_weight='bold')
 
         _write_voice(measure, beats, 1)
         _sub(_sub(measure, 'backup'), 'duration', measure_ticks)

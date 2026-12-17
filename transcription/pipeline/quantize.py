@@ -18,6 +18,25 @@ TICKS_PER_BEAT = 12   # divisible by 4 (16ths) and 3 (triplet 8ths)
 class Beat:
     subdivisions: int = 4                                   # 4 = 16ths, 3 = triplets
     voices: dict = field(default_factory=lambda: {1: defaultdict(set), 2: defaultdict(set)})
+    swung: bool = False                                     # offbeats are played at the song's swing ratio
+
+
+@dataclass
+class Swing:
+    unit: int                                               # ticks: 6 = swung 8ths, 3 = swung 16ths
+    ratio: float                                            # where the offbeat falls within the pair, 0.5 = straight
+
+    def position(self, tick):
+        """Tick as written -> where it is actually played, in beats."""
+        pair, rest = divmod(tick, 2 * self.unit)
+        if rest == self.unit:
+            rest = 2 * self.unit * self.ratio
+        return (pair * 2 * self.unit + rest) / TICKS_PER_BEAT
+
+    def grid(self):
+        """Allowed positions (beats) and the ticks they are written at."""
+        ticks = range(0, TICKS_PER_BEAT, self.unit)
+        return np.array([self.position(t) for t in ticks]), list(ticks)
 
 
 @dataclass
@@ -27,6 +46,8 @@ class QuantizedScore:
     measures: list                                          # list of lists of Beat
     grid: np.ndarray = None                                 # beat times (s), extended to cover all hits
     first_beat: int = 0                                     # grid index where measure 1 starts
+    swing: Swing = None
+    lag: float = 0.0                                        # how early hits land vs the beat grid (beats)
 
     def onset_times(self):
         """Where each written note falls in the audio: {Drum: [seconds]}."""
@@ -37,7 +58,8 @@ class QuantizedScore:
                 index = self.first_beat + m * self.beats_per_bar + b
                 for slots in beat.voices.values():
                     for tick, drums in slots.items():
-                        t = float(np.interp(index + tick / TICKS_PER_BEAT, beat_numbers, self.grid))
+                        pos = self.swing.position(tick) if beat.swung else tick / TICKS_PER_BEAT
+                        t = float(np.interp(index + pos + self.lag, beat_numbers, self.grid))
                         for drum in drums:
                             times[drum].append(t)
         return times
@@ -76,6 +98,37 @@ def _grid_error(fracs, n):
     return float(np.mean(np.abs(fracs * n - np.round(fracs * n)) / n)) if len(fracs) else 0.0
 
 
+def _snap(fracs, points):
+    """Index of the nearest grid point for each hit, and the mean distance."""
+    points = np.append(points, 1.0)
+    dist = np.abs(fracs[:, None] - points[None, :])
+    nearest = dist.argmin(axis=1)
+    return np.minimum(nearest, len(points) - 2), float(dist.min(axis=1).mean())
+
+
+def _lag(fracs):
+    """Detected hits tend to land a little before the tracked beat; measure by how much."""
+    wrapped = (fracs + 0.5) % 1 - 0.5
+    near = wrapped[np.abs(wrapped) < 0.15]
+    return float(np.median(near)) if len(near) >= 8 else 0.0
+
+
+def _detect_swing(fracs):
+    """Swing feel of the whole song from where its offbeats land, or None if straight.
+
+    Straight offbeats sit at 0.5 of the pair, swung ones at roughly 0.58-0.72.
+    16th swing is checked by folding each beat in half.
+    """
+    for unit, folded in ((6, fracs), (3, (fracs * 2) % 1)):
+        swung = folded[(folded > 0.56) & (folded < 0.74)]
+        straight = np.sum(np.abs(folded - 0.5) < 0.04)
+        late = np.sum(np.abs(folded - 0.75) < 0.03)       # straight 16ths inside an 8th pair
+        if len(swung) >= 8 and len(swung) > 2 * straight and len(swung) > 2 * late:
+            ratio = float(np.median(swung))
+            return Swing(unit, round(ratio, 3))
+    return None
+
+
 def quantize(events, beats, downbeats, drum_map):
     """events: {class_id: [times]} -> QuantizedScore. Classes missing from drum_map are dropped."""
     onsets = [(t, drum_map[c]) for c, times in events.items() if c in drum_map for t in times]
@@ -88,6 +141,7 @@ def quantize(events, beats, downbeats, drum_map):
     phase += offset
 
     positions = np.interp([t for t, _ in onsets], grid, np.arange(len(grid)))
+    swing = _detect_swing((positions - _lag(positions % 1)) % 1)
 
     # A hit just before a beat belongs to that beat, not the end of the previous one.
     by_beat = defaultdict(list)
@@ -104,14 +158,26 @@ def quantize(events, beats, downbeats, drum_map):
 
     for beat_index, hits in by_beat.items():
         fracs = np.array([f for f, _ in hits])
+        bar, beat_in_bar = divmod(beat_index - phase, bpb)
+        target = measures[bar - first_bar][beat_in_bar]
+
+        if swing:
+            points, ticks = swing.grid()
+            slots, err_swing = _snap(fracs, points)
+            # Swung notes cover most of a swing song; triplets or straight 16ths
+            # only where they fit clearly better (fills, the odd triplet figure).
+            if _grid_error(fracs, 3) >= 0.5 * err_swing and _grid_error(fracs, 4) >= 0.5 * err_swing:
+                target.swung = True
+                for slot, (_, drum) in zip(slots, hits):
+                    target.voices[drum.voice][ticks[slot]].add(drum)
+                continue
+
         err_straight = _grid_error(fracs, 4)
         err_triplet = _grid_error(fracs, 3)
         # Only switch to triplets when they clearly fit better than 16ths.
         triplet = err_straight > 0.04 and err_triplet < 0.5 * err_straight
         subdivisions = 3 if triplet else 4
 
-        bar, beat_in_bar = divmod(beat_index - phase, bpb)
-        target = measures[bar - first_bar][beat_in_bar]
         target.subdivisions = subdivisions
         step = TICKS_PER_BEAT // subdivisions
         for frac, drum in hits:
@@ -120,5 +186,10 @@ def quantize(events, beats, downbeats, drum_map):
                 slot = subdivisions - 1
             target.voices[drum.voice][slot * step].add(drum)
 
-    return QuantizedScore(beats_per_bar=bpb, bpm=round(60.0 / ibi, 1), measures=measures,
-                          grid=grid, first_beat=phase + first_bar * bpb)
+    # Average of the typical beat gaps: the median alone is rounded to the beat
+    # tracker's 20 ms frames, and a plain start-to-end average is thrown off by
+    # dropped beats.
+    gaps = np.diff(np.asarray(beats, float))
+    bpm = 60.0 / gaps[np.abs(gaps - ibi) < 0.1 * ibi].mean()
+    return QuantizedScore(beats_per_bar=bpb, bpm=round(bpm, 1), measures=measures,
+                          grid=grid, first_beat=phase + first_bar * bpb, swing=swing)
