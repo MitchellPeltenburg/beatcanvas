@@ -147,26 +147,39 @@ def _double(beats):
 MAX_DOUBLED_BPM = 260
 
 
+def _beat_share(positions, onsets, midi):
+    """For one drum: share of hits on the tracked beats, and halfway between them."""
+    fracs = np.array([p for p, (_, drum) in zip(positions, onsets) if drum.midi == midi]) % 1
+    if not len(fracs):
+        return 0, 0.0, 0.0
+    on_beat = float(np.mean((fracs < 0.1) | (fracs > 0.9)))
+    half_beat = float(np.mean(np.abs(fracs - 0.5) < 0.1))
+    return len(fracs), on_beat, half_beat
+
+
 def _tracked_at_half_tempo(swing, positions, onsets, beats):
     """Whether the beat tracker locked on to every other beat.
 
-    Swing is almost always felt in 8ths. When it shows up as swung 16ths, the
-    usual reason (especially in jazz) is that the tracker is counting half
-    notes, so each swung 8th pair fits in half a tracked beat. The exception is
-    a genuine half-time shuffle, which keeps a heavy backbeat on the tracked
-    beats; that's left alone.
+    Two tell-tale signs:
+
+    * Swing that shows up as swung 16ths. Swing is almost always felt in 8ths,
+      so the usual reason (especially in jazz) is that the tracker is counting
+      half notes and each swung 8th pair fits in half a tracked beat. The
+      exception is a genuine half-time shuffle, which keeps a heavy backbeat on
+      the tracked beats; that's left alone.
+    * A backbeat that lands halfway between the tracked beats, with the kick on
+      them: kick on 1 and 3, snare on 2 and 4, counted at half speed.
     """
-    if swing is None or swing.unit != TICKS_PER_BEAT // 4:
-        return False
     if 2 * 60.0 / float(np.median(np.diff(beats))) > MAX_DOUBLED_BPM:
         return False
-    snare = np.array([p for p, (_, drum) in zip(positions, onsets) if drum.midi == 38]) % 1
-    if len(snare) >= 8:
-        on_beat = np.mean((snare < 0.1) | (snare > 0.9))
-        half_beat = np.mean(np.abs(snare - 0.5) < 0.1)
-        if on_beat > 0.6 and half_beat < 0.1:
-            return False
-    return True
+    snares, snare_on, snare_half = _beat_share(positions, onsets, 38)
+
+    if swing is not None and swing.unit == TICKS_PER_BEAT // 4:
+        half_time_shuffle = snares >= 8 and snare_on > 0.6 and snare_half < 0.1
+        return not half_time_shuffle
+
+    kicks, kick_on, _ = _beat_share(positions, onsets, 36)
+    return snares >= 16 and snare_half > 0.7 and snare_on < 0.15 and kicks >= 8 and kick_on > 0.6
 
 
 def quantize(events, beats, downbeats, drum_map):
