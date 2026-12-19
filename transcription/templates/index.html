@@ -1,93 +1,110 @@
 {% extends "master.html" %}
 
-{% block title %}
-Beat Canvas
-{% endblock %}
-
 {% block content %}
-<div class="container mt-5 mb-5">
-  <div class="row">
-    <div class="col-lg-10 offset-lg-1">
-      <h2 class="mb-4 text-center">Drum Track Transcription</h2>
+<section class="intro">
+  <h1>Turn any song into a drum score</h1>
+  <p>Upload a track. The drums are separated, transcribed and written out as sheet music.</p>
+</section>
 
-      <form method="post" enctype="multipart/form-data" class="mb-4" id="file-upload-form">
-        {% csrf_token %}
-        <div class="mb-3">
-          <label for="InputFile" class="form-label">Song</label>
-          <input type="file" class="form-control" name="audio_file" id="InputFile" accept="audio/*" required>
-          <div class="form-text">Any song (WAV, MP3, FLAC...). The drums are separated out automatically.</div>
-        </div>
-        <div class="row mb-3">
-          <div class="col-md-6">
-            <label for="engine" class="form-label">Engine</label>
-            <select class="form-select" name="engine" id="engine">
-              <option value="new" {% if engine != 'legacy' %}selected{% endif %}>New: Demucs + ADTOF + beat_this</option>
-              <option value="legacy" {% if engine == 'legacy' %}selected{% endif %}>Capstone (2024) model</option>
-            </select>
-          </div>
-          <div class="col-md-6 d-flex align-items-end">
-            <div class="form-check">
-              <input class="form-check-input" type="checkbox" name="isolated" id="isolated" {% if not separate %}checked{% endif %}>
-              <label class="form-check-label" for="isolated">Already an isolated drum track (skip separation)</label>
-            </div>
-          </div>
-        </div>
-        <div class="text-center">
-          <button type="submit" class="btn btn-primary" id="submit-btn">Transcribe</button>
-          <div class="form-text mt-2 d-none" id="working">Working... a full song takes a minute or two.</div>
-        </div>
-      </form>
+<form method="post" enctype="multipart/form-data" class="card" id="upload-form">
+  {% csrf_token %}
+  <label class="dropzone" id="dropzone">
+    <input type="file" name="audio_file" id="audio-file" accept="audio/*" required>
+    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>
+    </svg>
+    <strong id="file-label">Choose a song or drop it here</strong>
+    <span class="hint">MP3, WAV, FLAC and other audio formats</span>
+  </label>
 
-      {% if error %}
-        <div class="alert alert-danger">{{ error }}</div>
-      {% endif %}
-
-      {% if pages or downloads %}
-        <hr>
-        <h4 class="mb-1">{{ title }}</h4>
-        <p class="text-muted small mb-3">
-          {% if summary.bpm %}{{ summary.bpm }} BPM &middot; {% if summary.time_signature %}{{ summary.time_signature }}{% else %}{{ summary.beats_per_bar }}/4{% endif %} &middot; {% if summary.feel %}{{ summary.feel|capfirst }} &middot; {% endif %}{{ summary.measures }} bars &middot; {% if summary.time_signature_changes %}{{ summary.time_signature_changes }} time signature change{{ summary.time_signature_changes|pluralize }} &middot; {% endif %}{% if summary.tempo_changes %}{{ summary.tempo_changes }} tempo change{{ summary.tempo_changes|pluralize }} &middot; {% endif %}{% endif %}
-          finished in {{ elapsed }} s
-        </p>
-
-        {% if summary.hits %}
-          <p class="small mb-3">
-            {% for name, count in summary.hits.items %}<span class="badge bg-secondary me-1">{{ name }}: {{ count }}</span>{% endfor %}
-          </p>
-        {% endif %}
-
-        <div class="mb-3">
-          {% for label, url in downloads %}
-            <a class="btn btn-outline-secondary btn-sm me-1 mb-1" href="{{ url }}" download>{{ label }}</a>
-          {% endfor %}
-        </div>
-
-        <div class="row mb-3">
-          {% if score_audio %}
-            <div class="col-md-6">
-              <div class="small text-muted">Score played back by MuseScore</div>
-              <audio controls class="w-100" src="{{ score_audio }}"></audio>
-            </div>
-          {% endif %}
-          {% if stem_audio %}
-            <div class="col-md-6">
-              <div class="small text-muted">Separated drum stem</div>
-              <audio controls class="w-100" src="{{ stem_audio }}"></audio>
-            </div>
-          {% endif %}
-        </div>
-
-        {% for page in pages %}
-          <img class="img-fluid border mb-3" alt="Score page {{ forloop.counter }}" src="{{ page }}">
-        {% endfor %}
-      {% endif %}
-    </div>
+  <div class="options">
+    <label class="check">
+      <input type="checkbox" name="isolated" {% if not separate %}checked{% endif %}>
+      Already an isolated drum track
+    </label>
   </div>
+
+  <button type="submit" class="btn btn-primary btn-block" id="submit-btn">
+    <span class="spinner" aria-hidden="true"></span>
+    <span id="submit-label">Transcribe</span>
+  </button>
+  <p class="working-note">Separating drums and writing the score. A full song takes a minute or two.</p>
+</form>
+
+{% if error %}
+  <div class="error"><strong>Something went wrong.</strong> {{ error }}</div>
+{% endif %}
+
+{% if pages or downloads %}
+<section class="card">
+  <div class="result-head">
+    <h2>{{ title }}</h2>
+    <span class="time">Done in {{ elapsed }} s</span>
+  </div>
+
+  {% if summary.bpm %}
+  <div class="stats">
+    <span class="stat"><b>{{ summary.bpm }}</b> BPM</span>
+    <span class="stat"><b>{% if summary.time_signature %}{{ summary.time_signature }}{% else %}{{ summary.beats_per_bar }}/4{% endif %}</b></span>
+    {% if summary.feel %}<span class="stat">{{ summary.feel|capfirst }}</span>{% endif %}
+    <span class="stat"><b>{{ summary.measures }}</b> bars</span>
+    {% if summary.time_signature_changes %}<span class="stat"><b>{{ summary.time_signature_changes }}</b> time signature change{{ summary.time_signature_changes|pluralize }}</span>{% endif %}
+    {% if summary.tempo_changes %}<span class="stat"><b>{{ summary.tempo_changes }}</b> tempo change{{ summary.tempo_changes|pluralize }}</span>{% endif %}
+  </div>
+  {% endif %}
+
+  {% if summary.hits %}
+  <p class="hits">{% for name, count in summary.hits.items %}{{ name|capfirst }} {{ count }}{% if not forloop.last %} &middot; {% endif %}{% endfor %}</p>
+  {% endif %}
+
+  <div class="actions">
+    {% for label, url in downloads %}
+      <a class="btn{% if forloop.first %} btn-primary{% endif %}" href="{{ url }}" download>{% if forloop.first %}Download {% endif %}{{ label }}</a>
+    {% endfor %}
+  </div>
+
+  {% if score_audio %}
+  <div class="player">
+    <span>Score playback</span>
+    <audio controls src="{{ score_audio }}"></audio>
+  </div>
+  {% endif %}
+</section>
+
+<div class="pages">
+  {% for page in pages %}
+    <img class="page" alt="Score page {{ forloop.counter }}" src="{{ page }}">
+  {% endfor %}
 </div>
+{% endif %}
+
 <script>
-  document.getElementById('file-upload-form').addEventListener('submit', function () {
+  const form = document.getElementById('upload-form');
+  const input = document.getElementById('audio-file');
+  const zone = document.getElementById('dropzone');
+  const label = document.getElementById('file-label');
+
+  function showFile() {
+    if (input.files.length) {
+      label.textContent = input.files[0].name;
+      zone.classList.add('has-file');
+    }
+  }
+  input.addEventListener('change', showFile);
+
+  ['dragenter', 'dragover'].forEach(e => zone.addEventListener(e, ev => {
+    ev.preventDefault(); zone.classList.add('dragging');
+  }));
+  ['dragleave', 'drop'].forEach(e => zone.addEventListener(e, () => zone.classList.remove('dragging')));
+  zone.addEventListener('drop', ev => {
+    ev.preventDefault();
+    if (ev.dataTransfer.files.length) { input.files = ev.dataTransfer.files; showFile(); }
+  });
+
+  form.addEventListener('submit', () => {
+    form.classList.add('working');
     document.getElementById('submit-btn').disabled = true;
-    document.getElementById('working').classList.remove('d-none');
+    document.getElementById('submit-label').textContent = 'Transcribing…';
   });
 </script>
 {% endblock %}

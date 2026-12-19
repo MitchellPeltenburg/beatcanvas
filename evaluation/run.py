@@ -27,7 +27,6 @@ SYSTEMS = {
     'notation': 'pipeline hits after the repetition fill-in and snapping to the score grid (what the app writes)',
     'adtof_mix': 'ADTOF on the full mix, no separation',
     'adtof_drums': 'ADTOF on the real drum-only track (perfect separation)',
-    'capstone': '2024 capstone model on the real drum-only track',
 }
 
 
@@ -55,8 +54,6 @@ def evaluate(tracks, wanted, thresholds=None, log=print):
         if 'adtof_drums' in wanted:
             drums = systems.load(track.drums)
             tallies['adtof_drums'].add(track.name, track.onsets, systems.by_class(systems.adtof_raw(drums, thresholds)))
-        if 'capstone' in wanted:
-            tallies['capstone'].add(track.name, track.onsets, systems.capstone_events(track.drums))
         log(f'  [{n:2d}/{len(tracks)}] {track.name:14s} {time.perf_counter() - started:5.1f} s')
 
     results = {s: tallies[s].summary() for s in wanted}

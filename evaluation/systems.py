@@ -59,29 +59,3 @@ def notated_events(raw_adtof_events, beats, downbeats, activations=None, thresho
     for drum, times in score.onset_times().items():
         out.setdefault(DRUM_TO_CLASS[drum], []).extend(times)
     return out
-
-
-# --- the 2024 capstone model, as it ran in the original web view -------------
-
-CAPSTONE_CLASSES = {'Kick': 'kick', 'Snare': 'snare', 'HH_Closed': 'hihat', 'HH_Open': 'hihat',
-                    'Tom_Hi': 'toms', 'Tom_Med': 'toms', 'Tom_Lo': 'toms',
-                    'Crash': 'cymbals', 'Ride': 'cymbals'}
-_capstone_model = None
-
-
-def capstone_events(path):
-    global _capstone_model
-    import tensorflow as tf
-    if _capstone_model is None:
-        _capstone_model = tf.saved_model.load('transcription/saved')
-
-    samples, sr = librosa.load(str(path))
-    onsets = librosa.frames_to_time(librosa.onset.onset_detect(y=samples, sr=sr), sr=sr)
-    out = {}
-    for i, t in enumerate(onsets):
-        start = int(t * sr)
-        end = int(onsets[i + 1] * sr) - int(0.1 * sr) if i + 1 < len(onsets) else len(samples)
-        segment = samples[start:max(end, start + 2048)]          # original code could pass empty slices
-        label = _capstone_model(tf.constant(segment[tf.newaxis, :]))['class_names'].numpy()[0].decode()
-        out.setdefault(CAPSTONE_CLASSES[label], []).append(float(t))
-    return out

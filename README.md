@@ -10,8 +10,8 @@ audio playback.
 4. **Notate**: bars follow the detected downbeats and the drums' repeating patterns (so odd bars, 7/4 riffs and 7/8 sections are written) and tempo markings follow the beat; repeated bars are used to fill in missed hits and drop stray ones; hits are snapped to a 16th/triplet/32nd grid (or swung 8ths, detected automatically) and written as a two-voice drum part
 5. **Render**: MuseScore exports the score
 
-Started as a 2024 capstone project; the original single-hit CNN is still
-available as the "Capstone" engine on the upload page for comparison.
+Started as a 2024 capstone project. The original single-hit CNN has since been
+replaced; it is in the git history up to commit 5178ba5.
 
 ## Setup (Windows)
 
@@ -27,6 +27,7 @@ From the repo folder:
 ```
 py -3.13 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe manage.py migrate
 ```
 
 The PyTorch download is about 2.5 GB. For an **RTX 50-series** GPU, change
@@ -39,8 +40,7 @@ you can change it to `cpu` for a much smaller download.
 .venv\Scripts\python.exe manage.py runserver
 ```
 
-Then open http://127.0.0.1:8000. Startup takes about 30 seconds while
-TensorFlow loads. The first transcription downloads about 400 MB of model
+Then open http://127.0.0.1:8000. The first transcription downloads about 400 MB of model
 weights (Demucs and beat_this), which are then cached in your user folder.
 
 A full song takes roughly 1 to 2 minutes on a GPU. Results are saved under
@@ -59,7 +59,7 @@ Add `--no-separate` for a track that is already drums only.
 `evaluation/` scores the pipeline against hand-annotated songs; see
 [evaluation/README.md](evaluation/README.md). Current results on MDB-Drums
 (onset F-measure, 50 ms): **0.85** for detected hits and **0.84** for the
-written score, against 0.37 for the 2024 capstone model.
+written score, against 0.37 for the 2024 capstone model it replaced.
 
 ## Licences
 

@@ -35,7 +35,6 @@ Systems:
 | `notation` | those hits after snapping to the score grid: what the app writes |
 | `adtof_mix` | ADTOF on the full mix, without separation |
 | `adtof_drums` | ADTOF on the real drum-only track: the ceiling for perfect separation |
-| `capstone` | the 2024 capstone model on the real drum-only track |
 
 Metric: onset F-measure per class (kick, snare, hi-hat, toms, cymbals), 50 ms
 tolerance, counts summed over all tracks. `notation` also reports beat and
