@@ -1,0 +1,90 @@
+{% extends "master.html" %}
+
+{% block title %}{{ job.title|default:"Transcription" }} · Beat Canvas{% endblock %}
+
+{% block content %}
+{% if job.active %}
+<section class="card progress" id="progress">
+  <div class="progress-row">
+    <span class="spinner spinner-dark" aria-hidden="true"></span>
+    <div>
+      <h2>{{ job.title }}</h2>
+      <p class="progress-step" id="progress-step">
+        {% if progress.status == 'queued' %}
+          {% if progress.position %}Waiting in line: {{ progress.position }} song{{ progress.position|pluralize }} ahead{% else %}Starting soon{% endif %}
+        {% else %}{{ progress.step|default:"Working" }}…{% endif %}
+      </p>
+    </div>
+  </div>
+  <p class="progress-note">A full song takes a minute or two. You can leave this page open, or bookmark it and come back.</p>
+</section>
+
+<script>
+  const stepEl = document.getElementById('progress-step');
+  async function poll() {
+    try {
+      const r = await fetch('{% url "job_status" job.id %}', {cache: 'no-store'});
+      const p = await r.json();
+      if (p.status === 'done' || p.status === 'failed') { location.reload(); return; }
+      stepEl.textContent = p.status === 'queued'
+        ? (p.position ? `Waiting in line: ${p.position} song${p.position === 1 ? '' : 's'} ahead` : 'Starting soon')
+        : `${p.step || 'Working'}…`;
+    } catch (e) { /* server busy or restarting: try again */ }
+    setTimeout(poll, 2000);
+  }
+  setTimeout(poll, 2000);
+</script>
+
+{% elif job.status == 'failed' %}
+<section class="card">
+  <h2 class="result-title">{{ job.title }}</h2>
+  <div class="error"><strong>Something went wrong.</strong> {{ job.error }}</div>
+  <a class="btn btn-primary" href="{% url 'index' %}">Try another song</a>
+</section>
+
+{% else %}
+{% with summary=result.summary %}
+<section class="card">
+  <div class="result-head">
+    <h2>{{ job.title }}</h2>
+    <span class="time">Done in {{ result.elapsed }} s</span>
+  </div>
+
+  {% if summary.bpm %}
+  <div class="stats">
+    <span class="stat"><b>{{ summary.bpm }}</b> BPM</span>
+    <span class="stat"><b>{{ summary.time_signature }}</b></span>
+    {% if summary.feel %}<span class="stat">{{ summary.feel|capfirst }}</span>{% endif %}
+    <span class="stat"><b>{{ summary.measures }}</b> bars</span>
+    {% if summary.time_signature_changes %}<span class="stat"><b>{{ summary.time_signature_changes }}</b> time signature change{{ summary.time_signature_changes|pluralize }}</span>{% endif %}
+    {% if summary.tempo_changes %}<span class="stat"><b>{{ summary.tempo_changes }}</b> tempo change{{ summary.tempo_changes|pluralize }}</span>{% endif %}
+  </div>
+  {% endif %}
+
+  {% if summary.hits %}
+  <p class="hits">{% for name, count in summary.hits.items %}{{ name|capfirst }} {{ count }}{% if not forloop.last %} &middot; {% endif %}{% endfor %}</p>
+  {% endif %}
+
+  <div class="actions">
+    {% for label, url in result.downloads %}
+      <a class="btn{% if forloop.first %} btn-primary{% endif %}" href="{{ url }}" download>{% if forloop.first %}Download {% endif %}{{ label }}</a>
+    {% endfor %}
+    <a class="btn btn-quiet" href="{% url 'index' %}">Transcribe another</a>
+  </div>
+
+  {% if result.score_audio %}
+  <div class="player">
+    <span>Score playback</span>
+    <audio controls src="{{ result.score_audio }}"></audio>
+  </div>
+  {% endif %}
+</section>
+
+<div class="pages">
+  {% for page in result.pages %}
+    <img class="page" alt="Score page {{ forloop.counter }}" src="{{ page }}">
+  {% endfor %}
+</div>
+{% endwith %}
+{% endif %}
+{% endblock %}

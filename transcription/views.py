@@ -1,73 +1,80 @@
 import re
-import time
 from pathlib import Path
 
-from django.conf import settings
-from django.shortcuts import render
+from django.http import JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
 
-JOBS_DIR = Path(settings.MEDIA_ROOT) / 'jobs'
+from . import worker
+from .models import Job
 
-
-def _media_url(path):
-    return settings.MEDIA_URL + Path(path).relative_to(settings.MEDIA_ROOT).as_posix()
-
-
-def _new_job(name):
-    job_dir = JOBS_DIR / f'{time.strftime("%Y%m%d-%H%M%S")}-{_safe(name)[:40]}'
-    job_dir.mkdir(parents=True)
-    return job_dir
+STEP_LABELS = {
+    'starting': 'Starting',
+    'download': 'Downloading the audio',
+    'load': 'Loading the audio',
+    'separate': 'Separating the drums',
+    'transcribe': 'Detecting drum hits',
+    'beats': 'Finding beats and bar lines',
+    'notate': 'Writing the score',
+    'render': 'Engraving the sheet music',
+}
 
 
 def _safe(name):
     return re.sub(r'[^\w\- ]', '', name).strip() or 'song'
 
 
-def _save_upload(upload):
-    name = _safe(Path(upload.name).stem)
-    job_dir = _new_job(name)
-    audio_path = job_dir / f'input{Path(upload.name).suffix.lower()}'
-    with open(audio_path, 'wb') as f:
-        for chunk in upload.chunks():
-            f.write(chunk)
-    return job_dir, audio_path, name
-
-
 def index(request):
     context = {'separate': True}
-    upload = request.FILES.get('audio_file')
-    url = request.POST.get('youtube_url', '').strip()
-    if request.method == 'POST' and (upload or url):
+    if request.method == 'POST':
+        upload = request.FILES.get('audio_file')
+        url = request.POST.get('youtube_url', '').strip()
         separate = request.POST.get('isolated') != 'on'
         context.update(separate=separate, youtube_url=url)
-        started = time.perf_counter()
-        try:
-            if upload:
-                job_dir, audio_path, name = _save_upload(upload)
-            else:
-                from .youtube import YouTubeError, download_audio, is_youtube_url
-                if not is_youtube_url(url):
-                    raise YouTubeError('That doesn\'t look like a YouTube link.')
-                job_dir = _new_job('youtube')
-                audio_path, name = download_audio(url, job_dir)
-            context['title'] = name
 
-            from .pipeline import transcribe_song
-            result = transcribe_song(audio_path, job_dir, separate=separate, title=name)
-        except Exception as exc:  # show the failure on the page instead of a 500
-            from .youtube import YouTubeError
-            context['error'] = str(exc) if isinstance(exc, YouTubeError) else f'{type(exc).__name__}: {exc}'
+        if upload:
+            job = Job(title=_safe(Path(upload.name).stem)[:255], separate=separate,
+                      audio_name=f'input{Path(upload.name).suffix.lower()[:10]}')
+            folder = worker.job_dir(job)
+            folder.mkdir(parents=True)
+            with open(folder / job.audio_name, 'wb') as f:
+                for chunk in upload.chunks():
+                    f.write(chunk)
+        elif url:
+            from .youtube import is_single_video, is_youtube_url
+            if not is_youtube_url(url):
+                context['error'] = 'That doesn\'t look like a YouTube link.'
+            elif not is_single_video(url):
+                context['error'] = 'Paste a link to a single song or video, not a playlist, album or channel.'
+            if 'error' in context:
+                return render(request, 'index.html', context)
+            job = Job(title='YouTube video', separate=separate, youtube_url=url)
+            worker.job_dir(job).mkdir(parents=True)
+        else:
+            context['error'] = 'Choose a song or paste a YouTube link first.'
             return render(request, 'index.html', context)
 
-        context['elapsed'] = round(time.perf_counter() - started, 1)
-        context['summary'] = result.get('summary')
-        context['pages'] = [_media_url(p) for p in result.get('png', [])]
-        context['downloads'] = [
-            (label, _media_url(result[key]))
-            for key, label in [('pdf', 'PDF'), ('mscx', 'MuseScore file'), ('musicxml', 'MusicXML'),
-                               ('mid', 'MIDI'), ('raw_midi', 'Raw MIDI')]
-            if result.get(key)
-        ]
-        if result.get('mp3'):
-            context['score_audio'] = _media_url(result['mp3'])
+        job.save()
+        worker.submit(job)
+        return redirect('job', job_id=job.id)
 
     return render(request, 'index.html', context)
+
+
+def _progress(job):
+    return {
+        'status': job.status,
+        'step': STEP_LABELS.get(job.step, ''),
+        'position': job.queue_position(),
+    }
+
+
+def job_page(request, job_id):
+    job = get_object_or_404(Job, pk=job_id)
+    if job.active:
+        worker.submit(job)          # picks up jobs queued before a server restart
+    return render(request, 'job.html', {'job': job, 'progress': _progress(job), 'result': job.result or {}})
+
+
+def job_status(request, job_id):
+    job = get_object_or_404(Job, pk=job_id)
+    return JsonResponse(_progress(job))

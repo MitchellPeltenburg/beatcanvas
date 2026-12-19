@@ -175,3 +175,17 @@ a { color: var(--accent); }
 }
 
 .site-footer { color: var(--muted); font-size: .8rem; text-align: center; padding: 8px 0 32px; }
+
+/* Job progress */
+.progress-row { display: flex; align-items: center; gap: 16px; }
+.progress h2 { font-size: 1.2rem; font-weight: 700; }
+.progress-step { color: var(--muted); margin-top: 2px; }
+.progress-note { color: var(--muted); font-size: .85rem; margin-top: 16px; }
+.spinner-dark {
+  display: inline-block; flex: none;
+  width: 22px; height: 22px;
+  border-color: var(--accent-soft); border-top-color: var(--accent);
+}
+.result-title { font-size: 1.35rem; font-weight: 700; margin-bottom: 14px; }
+.btn-quiet { border-color: transparent; color: var(--muted); }
+.btn-quiet:hover { border-color: var(--border); color: var(--text); }

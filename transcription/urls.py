@@ -3,4 +3,6 @@ from . import views
 
 urlpatterns = [
     path('', views.index, name='index'),
+    path('jobs/<str:job_id>/', views.job_page, name='job'),
+    path('jobs/<str:job_id>/status', views.job_status, name='job_status'),
 ]

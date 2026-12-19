@@ -34,54 +34,10 @@
     <span id="submit-label">Transcribe</span>
   </button>
   <p class="form-error" id="form-error">Choose a song or paste a YouTube link first.</p>
-  <p class="working-note" id="working-note">Separating drums and writing the score. A full song takes a minute or two.</p>
 </form>
 
 {% if error %}
   <div class="error"><strong>Something went wrong.</strong> {{ error }}</div>
-{% endif %}
-
-{% if pages or downloads %}
-<section class="card">
-  <div class="result-head">
-    <h2>{{ title }}</h2>
-    <span class="time">Done in {{ elapsed }} s</span>
-  </div>
-
-  {% if summary.bpm %}
-  <div class="stats">
-    <span class="stat"><b>{{ summary.bpm }}</b> BPM</span>
-    <span class="stat"><b>{% if summary.time_signature %}{{ summary.time_signature }}{% else %}{{ summary.beats_per_bar }}/4{% endif %}</b></span>
-    {% if summary.feel %}<span class="stat">{{ summary.feel|capfirst }}</span>{% endif %}
-    <span class="stat"><b>{{ summary.measures }}</b> bars</span>
-    {% if summary.time_signature_changes %}<span class="stat"><b>{{ summary.time_signature_changes }}</b> time signature change{{ summary.time_signature_changes|pluralize }}</span>{% endif %}
-    {% if summary.tempo_changes %}<span class="stat"><b>{{ summary.tempo_changes }}</b> tempo change{{ summary.tempo_changes|pluralize }}</span>{% endif %}
-  </div>
-  {% endif %}
-
-  {% if summary.hits %}
-  <p class="hits">{% for name, count in summary.hits.items %}{{ name|capfirst }} {{ count }}{% if not forloop.last %} &middot; {% endif %}{% endfor %}</p>
-  {% endif %}
-
-  <div class="actions">
-    {% for label, url in downloads %}
-      <a class="btn{% if forloop.first %} btn-primary{% endif %}" href="{{ url }}" download>{% if forloop.first %}Download {% endif %}{{ label }}</a>
-    {% endfor %}
-  </div>
-
-  {% if score_audio %}
-  <div class="player">
-    <span>Score playback</span>
-    <audio controls src="{{ score_audio }}"></audio>
-  </div>
-  {% endif %}
-</section>
-
-<div class="pages">
-  {% for page in pages %}
-    <img class="page" alt="Score page {{ forloop.counter }}" src="{{ page }}">
-  {% endfor %}
-</div>
 {% endif %}
 
 <script>
@@ -126,13 +82,9 @@
       formError.classList.add('show');
       return;
     }
-    if (!input.files.length) {
-      document.getElementById('working-note').textContent =
-        'Downloading the audio, then separating drums and writing the score. This takes a few minutes.';
-    }
     form.classList.add('working');
     document.getElementById('submit-btn').disabled = true;
-    document.getElementById('submit-label').textContent = 'Transcribing…';
+    document.getElementById('submit-label').textContent = input.files.length ? 'Uploading…' : 'Starting…';
   });
 </script>
 {% endblock %}
