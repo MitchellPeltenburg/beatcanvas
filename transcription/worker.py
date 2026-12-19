@@ -7,9 +7,11 @@ claimed atomically, so a second process would not run the same job twice, but
 it would run a second job on the GPU at the same time.
 """
 
+import shutil
 import threading
 import time
 import traceback
+from datetime import timedelta
 from pathlib import Path
 
 from django.conf import settings
@@ -18,6 +20,7 @@ from django.utils import timezone
 
 JOBS_DIR = Path(settings.MEDIA_ROOT) / 'jobs'
 IDLE_WAIT = 5           # seconds between checks for new jobs when idle
+CLEANUP_EVERY = 600     # seconds between sweeps for expired jobs
 
 _wake = threading.Event()
 _lock = threading.Lock()
@@ -44,14 +47,34 @@ def _run_forever():
     Job.objects.filter(status=Job.RUNNING).update(
         status=Job.FAILED, error='The server restarted while this song was being transcribed. Please try again.',
         finished=timezone.now())
+    last_cleanup = 0.0
     while True:
         close_old_connections()
+        if time.monotonic() - last_cleanup > CLEANUP_EVERY:
+            delete_expired()
+            last_cleanup = time.monotonic()
         job = _claim_next()
         if job is None:
             _wake.wait(IDLE_WAIT)
             _wake.clear()
             continue
         _run(job)
+
+
+def delete_expired():
+    """Delete finished jobs, and their files, older than JOB_KEEP_HOURS."""
+    from .models import Job
+    hours = settings.JOB_KEEP_HOURS
+    if not hours:
+        return 0
+    expired = Job.objects.filter(status__in=[Job.DONE, Job.FAILED],
+                                 created__lt=timezone.now() - timedelta(hours=hours))
+    count = 0
+    for job in expired:
+        shutil.rmtree(job_dir(job), ignore_errors=True)
+        job.delete()
+        count += 1
+    return count
 
 
 def _claim_next():
@@ -67,10 +90,6 @@ def _claim_next():
 
 def _set_step(job, step):
     type(job).objects.filter(pk=job.pk).update(step=step)
-
-
-def _media_url(path):
-    return settings.MEDIA_URL + Path(path).relative_to(settings.MEDIA_ROOT).as_posix()
 
 
 def _run(job):
@@ -96,16 +115,17 @@ def _run(job):
         from .pipeline import transcribe_song
         output = transcribe_song(audio_path, folder, separate=job.separate, title=job.title, log=log)
 
-        downloads = [(label, _media_url(output[key]))
+        # File names inside the job folder; they are served by views.job_file.
+        downloads = [(label, Path(output[key]).name)
                      for key, label in [('pdf', 'PDF'), ('mscx', 'MuseScore file'), ('musicxml', 'MusicXML'),
                                         ('mid', 'MIDI'), ('raw_midi', 'Raw MIDI')]
                      if output.get(key)]
         result = {
             'elapsed': round(time.perf_counter() - started, 1),
             'summary': output.get('summary'),
-            'pages': [_media_url(p) for p in output.get('png', [])],
+            'pages': [Path(p).name for p in output.get('png', [])],
             'downloads': downloads,
-            'score_audio': _media_url(output['mp3']) if output.get('mp3') else None,
+            'score_audio': Path(output['mp3']).name if output.get('mp3') else None,
         }
         Job.objects.filter(pk=job.pk).update(status=Job.DONE, result=result, step='', finished=timezone.now())
     except Exception as exc:

@@ -2,6 +2,8 @@
 
 {% block title %}{{ job.title|default:"Transcription" }} · Beat Canvas{% endblock %}
 
+{% block head %}<meta name="robots" content="noindex, nofollow">{% endblock %}
+
 {% block content %}
 {% if job.active %}
 <section class="card progress" id="progress">
@@ -66,8 +68,8 @@
   {% endif %}
 
   <div class="actions">
-    {% for label, url in result.downloads %}
-      <a class="btn{% if forloop.first %} btn-primary{% endif %}" href="{{ url }}" download>{% if forloop.first %}Download {% endif %}{{ label }}</a>
+    {% for label, name in result.downloads %}
+      <a class="btn{% if forloop.first %} btn-primary{% endif %}" href="{% url 'job_file' job.id name %}" download>{% if forloop.first %}Download {% endif %}{{ label }}</a>
     {% endfor %}
     <a class="btn btn-quiet" href="{% url 'index' %}">Transcribe another</a>
   </div>
@@ -75,14 +77,14 @@
   {% if result.score_audio %}
   <div class="player">
     <span>Score playback</span>
-    <audio controls src="{{ result.score_audio }}"></audio>
+    <audio controls src="{% url 'job_file' job.id result.score_audio %}"></audio>
   </div>
   {% endif %}
 </section>
 
 <div class="pages">
   {% for page in result.pages %}
-    <img class="page" alt="Score page {{ forloop.counter }}" src="{{ page }}">
+    <img class="page" alt="Score page {{ forloop.counter }}" src="{% url 'job_file' job.id page %}">
   {% endfor %}
 </div>
 {% endwith %}

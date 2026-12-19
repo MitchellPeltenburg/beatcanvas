@@ -52,7 +52,10 @@ weights (Demucs and beat_this), which are then cached in your user folder.
 Songs are transcribed one at a time in the background: after uploading you get
 a page that shows progress and then the score, and its link can be bookmarked.
 A full song takes roughly 1 to 2 minutes on a GPU. Results are saved under
-`media/jobs/<job id>/`.
+`media/jobs/<job id>/`. Each job's id is random, and only its score files are
+served, through its own page: the uploaded song and the separated drum track
+never leave the server. Set `JOB_KEEP_HOURS` in `.env` to delete finished jobs
+after that many hours.
 
 The background worker runs inside the web server, so serve the site from a
 single process (`runserver`, or a threaded server such as waitress). Several

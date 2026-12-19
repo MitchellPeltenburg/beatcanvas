@@ -56,6 +56,10 @@ ALLOWED_HOSTS = _env_list('DJANGO_ALLOWED_HOSTS') or (['localhost', '127.0.0.1',
 # https://drums.example.com. Needed for the upload form to pass Django's CSRF check.
 CSRF_TRUSTED_ORIGINS = _env_list('DJANGO_CSRF_TRUSTED_ORIGINS')
 
+# Finished jobs (results and the uploaded song) are deleted after this many
+# hours. Empty or 0 keeps them.
+JOB_KEEP_HOURS = float(os.environ.get('JOB_KEEP_HOURS') or 0)
+
 if not DEBUG:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True

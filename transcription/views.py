@@ -1,8 +1,10 @@
 import re
+from functools import wraps
 from pathlib import Path
 
-from django.http import JsonResponse
+from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.cache import never_cache
 
 from . import worker
 from .models import Job
@@ -17,6 +19,21 @@ STEP_LABELS = {
     'notate': 'Writing the score',
     'render': 'Engraving the sheet music',
 }
+
+
+# The only files of a job that are ever served: the score in its formats. The
+# uploaded song and the separated drum track stay on the server.
+RESULT_FILE = re.compile(r'(score\.(pdf|mscx|musicxml|mid|mp3)|score-\d+\.png|raw_hits\.mid)')
+
+
+def private(view):
+    """Job pages and files: not cached anywhere and not indexed by search engines."""
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        response = never_cache(view)(*args, **kwargs)
+        response['X-Robots-Tag'] = 'noindex, nofollow'
+        return response
+    return wrapped
 
 
 def _safe(name):
@@ -68,6 +85,7 @@ def _progress(job):
     }
 
 
+@private
 def job_page(request, job_id):
     job = get_object_or_404(Job, pk=job_id)
     if job.active:
@@ -75,6 +93,18 @@ def job_page(request, job_id):
     return render(request, 'job.html', {'job': job, 'progress': _progress(job), 'result': job.result or {}})
 
 
+@private
 def job_status(request, job_id):
     job = get_object_or_404(Job, pk=job_id)
     return JsonResponse(_progress(job))
+
+
+@private
+def job_file(request, job_id, name):
+    job = get_object_or_404(Job, pk=job_id, status=Job.DONE)
+    path = worker.job_dir(job) / name
+    if not RESULT_FILE.fullmatch(name) or not path.is_file():
+        raise Http404
+    inline = name.endswith(('.png', '.mp3', '.pdf'))
+    download_name = f'{_safe(job.title)}{path.suffix}' if name.startswith('score.') else name
+    return FileResponse(open(path, 'rb'), as_attachment=not inline, filename=download_name)
