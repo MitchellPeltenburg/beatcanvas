@@ -13,20 +13,52 @@ https://docs.djangoproject.com/en/5.0/ref/settings/
 from pathlib import Path
 import os
 
+from django.core.exceptions import ImproperlyConfigured
+from django.core.management.utils import get_random_secret_key
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
-# Quick-start development settings - unsuitable for production
-# See https://docs.djangoproject.com/en/5.0/howto/deployment/checklist/
+def _load_env_file(path):
+    """Read KEY=value lines from a .env file into os.environ. Variables that are
+    already set (by the host or the shell) win over the file."""
+    if not path.exists():
+        return
+    for line in path.read_text(encoding='utf-8').splitlines():
+        line = line.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, value = line.split('=', 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"\''))
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-#mzpzc=d+t0@pggkh(b((eg+n6$25w5&*$@vn&l528%e55f9yt'
 
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+_load_env_file(BASE_DIR / '.env')
 
-ALLOWED_HOSTS = ['*']
+
+def _env_list(name):
+    return [item.strip() for item in os.environ.get(name, '').split(',') if item.strip()]
+
+
+# Configured through environment variables (or .env, see .env.example).
+# Debug is off unless asked for, and without debug a secret key must be set.
+DEBUG = os.environ.get('DJANGO_DEBUG', '').lower() in ('1', 'true', 'yes')
+
+SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', '')
+if not SECRET_KEY:
+    if not DEBUG:
+        raise ImproperlyConfigured('Set DJANGO_SECRET_KEY (see .env.example).')
+    SECRET_KEY = get_random_secret_key()        # local development only: a new key each run
+
+ALLOWED_HOSTS = _env_list('DJANGO_ALLOWED_HOSTS') or (['localhost', '127.0.0.1', '[::1]'] if DEBUG else [])
+
+# The public https:// address(es) when served behind a proxy or tunnel, e.g.
+# https://drums.example.com. Needed for the upload form to pass Django's CSRF check.
+CSRF_TRUSTED_ORIGINS = _env_list('DJANGO_CSRF_TRUSTED_ORIGINS')
+
+if not DEBUG:
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
 
 
 MEDIA_URL = 'media/'

@@ -27,8 +27,14 @@ From the repo folder:
 ```
 py -3.13 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
+copy .env.example .env
 .venv\Scripts\python.exe manage.py migrate
 ```
+
+`.env` holds the site's settings and is not committed. For local use it works
+as copied (debug on, a throwaway secret key); for a public server set
+`DJANGO_SECRET_KEY`, turn `DJANGO_DEBUG` off and set the host names. The same
+settings can come from environment variables instead.
 
 The PyTorch download is about 2.5 GB. For an **RTX 50-series** GPU, change
 `cu126` to `cu128` in `requirements.txt` first. On a machine with no NVIDIA GPU

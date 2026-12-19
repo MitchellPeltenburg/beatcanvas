@@ -7,3 +7,4 @@ media/cli_output/
 db.sqlite3
 .idea/
 transcription/data/
+.env
