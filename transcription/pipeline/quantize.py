@@ -152,6 +152,7 @@ EVEN_LAGS = (4, 8, 16)
 # Left out of the pattern comparison: a hi-hat keeping straight 8ths makes
 # every repeat length look alike and hides the shape the other drums make.
 TIMEKEEPERS = {42}
+CRASH_MIDI = 49
 
 
 def _drum_patterns(by_eighth, n_eighths):
@@ -217,7 +218,7 @@ def _repeat_rewards(patterns):
     return reward
 
 
-def _bars(downbeat_at, heard, reward=None):
+def _bars(downbeat_at, heard, reward=None, bar_lengths=BAR_LENGTHS):
     """Split the 8th grid into bars: [(first 8th, 8ths in bar)], in order.
 
     downbeat_at[i]: the tracker put a downbeat on 8th i. heard[i]: 8th i is
@@ -227,7 +228,7 @@ def _bars(downbeat_at, heard, reward=None):
     pass over (bar length, position in bar). The first bar may start before the
     grid (a pickup).
     """
-    states = [(length, pos) for length in BAR_LENGTHS for pos in range(length)]
+    states = [(length, pos) for length in bar_lengths for pos in range(length)]
     lengths = np.array([length for length, _ in states])
     positions = np.array([pos for _, pos in states])
     starts = np.flatnonzero(positions == 0)
@@ -268,6 +269,103 @@ def _bars(downbeat_at, heard, reward=None):
         if pos == 0 or i == 0:
             bars.append((i - pos, length))
     return bars
+
+
+SLIP_MARGIN = 0.15          # how much better the groove must line up without the odd bar
+
+
+def _similarity(a, b):
+    norm = np.linalg.norm(a) * np.linalg.norm(b)
+    return float(a @ b / norm) if norm else 0.0
+
+
+def _undo_slips(bars, patterns, crashes):
+    """Remove one-off bars that are really the beat tracker slipping.
+
+    When the tracker jumps by a beat, the Viterbi pass follows it with a single
+    odd bar (a 3/4 in a 4/4 song), and the groove lands in a different place in
+    the bar afterwards (snare on 1 and 3 before, 2 and 4 after). A real odd bar
+    leaves the groove where it was. So where the bars after line up much better
+    with the bars before in the old phase, the odd bar is dropped and the bar
+    lines on one side move to match the other. The side that stays is the one
+    that puts more crashes on downbeats, or else the one with more bars.
+    crashes[i]: a crash cymbal hits on 8th i.
+    """
+    n = len(patterns)
+
+    def window(start, length):
+        return patterns[start:start + length].ravel() if 0 <= start and start + length <= n else None
+
+    def run(m, step):                       # bars on one side of m with the same length as m + step
+        length, j = bars[m + step][1], m + step
+        while 0 <= j + step < len(bars) and bars[j + step][1] == length:
+            j += step
+        return j
+
+    m = 2
+    while m < len(bars) - 2:
+        (_, before), (odd_start, odd), (_, after) = bars[m - 1], bars[m], bars[m + 1]
+        if before != after or odd == before:
+            m += 1
+            continue
+        shift = before - odd
+        prev = [window(bars[m - k][0], before) for k in (1, 2)]
+        kept = [window(bars[m + k][0], before) for k in (1, 2)]
+        old_phase = [window(bars[m + k][0] + shift, before) for k in (1, 2)]
+        if any(w is None for w in prev + kept + old_phase):
+            m += 1
+            continue
+        keep = np.mean([_similarity(a, b) for a in prev for b in kept])
+        slip = np.mean([_similarity(a, b) for a in prev for b in old_phase])
+        if slip <= keep + SLIP_MARGIN:
+            m += 1
+            continue
+
+        first, last = run(m, -1), run(m, +1)
+        fits = lambda i: i < 0 or i >= len(bars) or bars[i][1] - shift in BAR_LENGTHS
+        options = []
+        if fits(first - 1):
+            # Move the earlier bars back; the bar before them (if any) gives up the difference.
+            moved = list(bars)
+            if first > 0:
+                moved[first - 1] = (bars[first - 1][0], bars[first - 1][1] - shift)
+            for j in range(first, m + 1):
+                moved[j] = (bars[j][0] - shift, before)
+            options.append((moved, m - first))
+        if fits(last + 1):
+            # Move the later bars on; the bar after them (if any) gives up the difference.
+            moved = list(bars)
+            moved[m] = (odd_start, before)
+            for j in range(m + 1, last + 1):
+                moved[j] = (bars[j][0] + shift, before)
+            if last + 1 < len(bars):
+                moved[last + 1] = (bars[last + 1][0] + shift, bars[last + 1][1] - shift)
+            options.append((moved, last - m))
+        if options:
+            on_downbeats = lambda b: sum(bool(crashes[start]) for start, _ in b if 0 <= start < n)
+            bars = max(options, key=lambda o: (on_downbeats(o[0]), -o[1]))[0]
+        m += 1
+    return bars
+
+
+UNSTEADY_SPREAD = 0.06      # beat gaps vary by more than 6% (steady songs: 2-5%)...
+UNSTEADY_BARS = 0.6         # ...and most of the tracker's bars are irregular
+
+
+def _no_steady_pulse(beats, downbeats):
+    """True for music without a steady pulse (free jazz, rubato), where the
+    tracker's bars are guesses: such songs are written in plain 4/4 rather than
+    with a meter change every few bars."""
+    beats, downbeats = np.asarray(beats, float), np.asarray(downbeats, float)
+    if len(beats) < 8 or len(downbeats) < 4:
+        return False
+    gaps = np.diff(beats)
+    ibi = float(np.median(gaps))
+    ratio = gaps / ibi
+    spread = np.std(gaps[(ratio > 0.75) & (ratio < 1.33)]) / ibi
+    bar_beats = np.diff(downbeats) / ibi
+    irregular = np.mean(np.abs(bar_beats - np.median(np.round(bar_beats))) > 0.5)
+    return spread > UNSTEADY_SPREAD and irregular > UNSTEADY_BARS
 
 
 def _eighth_grid(grid, ibi):
@@ -468,7 +566,13 @@ def quantize(events, beats, downbeats, drum_map):
             eighth, frac = eighth + 1, 0.0
         by_eighth[eighth].append((frac, drum))
 
-    bars = _bars(downbeat_at, heard, _repeat_rewards(_drum_patterns(by_eighth, len(grid))))
+    lengths = (8,) if _no_steady_pulse(tracked_beats, downbeats) else BAR_LENGTHS
+    patterns = _drum_patterns(by_eighth, len(grid))
+    crashes = np.zeros(len(grid), bool)
+    for eighth, eighth_hits in by_eighth.items():
+        if 0 <= eighth < len(grid) and any(drum.midi == CRASH_MIDI and frac < 0.25 for frac, drum in eighth_hits):
+            crashes[eighth] = True
+    bars = _undo_slips(_bars(downbeat_at, heard, _repeat_rewards(patterns), lengths), patterns, crashes)
 
     # Keep the bars from the first hit to the last. Each bar is counted in
     # quarter-note beats, plus a single 8th at the end of an odd-8th bar.
