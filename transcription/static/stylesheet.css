@@ -82,6 +82,27 @@ a { color: var(--accent); }
 .dropzone .hint { color: var(--muted); font-size: .875rem; }
 .dropzone.has-file strong { color: var(--accent); }
 
+.divider {
+  display: flex; align-items: center; gap: 12px;
+  color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .08em;
+  margin: 16px 0;
+}
+.divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+
+.link-input {
+  width: 100%;
+  font: inherit; font-size: .95rem; color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong); border-radius: 9px;
+  padding: 11px 14px;
+  transition: border-color .15s, box-shadow .15s;
+}
+.link-input::placeholder { color: var(--muted); }
+.link-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+.form-error { display: none; color: var(--danger); font-size: .875rem; text-align: center; margin-top: 10px; }
+.form-error.show { display: block; }
+
 .options {
   display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between;
   margin: 16px 0 20px;

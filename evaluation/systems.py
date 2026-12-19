@@ -41,7 +41,8 @@ def pipeline_activations(stem, mix):
 
 def pipeline_raw(activations, thresholds=None):
     """What the app detects, before bars and repetition come into it."""
-    return models.drum_events(activations, thresholds or models.TWO_PASS_THRESHOLDS)
+    return models.drop_crash_bleed(models.drum_events(activations, thresholds or models.TWO_PASS_THRESHOLDS),
+                                   activations)
 
 
 def by_class(raw_adtof_events):

@@ -74,7 +74,7 @@ def transcribe_song(audio_path, out_dir, separate=True, demucs_model='htdemucs_f
         thresholds = models.TWO_PASS_THRESHOLDS
     else:
         thresholds = models.THRESHOLDS
-    events = models.drum_events(activations, thresholds)
+    events = models.drop_crash_bleed(models.drum_events(activations, thresholds), activations)
 
     step('beats')
     beats, downbeats = models.track_beats(mix)

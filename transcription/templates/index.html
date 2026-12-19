@@ -3,19 +3,24 @@
 {% block content %}
 <section class="intro">
   <h1>Turn any song into a drum score</h1>
-  <p>Upload a track. The drums are separated, transcribed and written out as sheet music.</p>
+  <p>Upload a track or paste a YouTube link. The drums are separated, transcribed and written out as sheet music.</p>
 </section>
 
 <form method="post" enctype="multipart/form-data" class="card" id="upload-form">
   {% csrf_token %}
   <label class="dropzone" id="dropzone">
-    <input type="file" name="audio_file" id="audio-file" accept="audio/*" required>
+    <input type="file" name="audio_file" id="audio-file" accept="audio/*">
     <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>
     </svg>
     <strong id="file-label">Choose a song or drop it here</strong>
     <span class="hint">MP3, WAV, FLAC and other audio formats</span>
   </label>
+
+  <div class="divider"><span>or</span></div>
+
+  <input type="url" class="link-input" name="youtube_url" id="youtube-url"
+         placeholder="Paste a YouTube link" value="{{ youtube_url|default:'' }}" autocomplete="off">
 
   <div class="options">
     <label class="check">
@@ -28,7 +33,8 @@
     <span class="spinner" aria-hidden="true"></span>
     <span id="submit-label">Transcribe</span>
   </button>
-  <p class="working-note">Separating drums and writing the score. A full song takes a minute or two.</p>
+  <p class="form-error" id="form-error">Choose a song or paste a YouTube link first.</p>
+  <p class="working-note" id="working-note">Separating drums and writing the score. A full song takes a minute or two.</p>
 </form>
 
 {% if error %}
@@ -83,14 +89,27 @@
   const input = document.getElementById('audio-file');
   const zone = document.getElementById('dropzone');
   const label = document.getElementById('file-label');
+  const link = document.getElementById('youtube-url');
+  const formError = document.getElementById('form-error');
 
   function showFile() {
     if (input.files.length) {
       label.textContent = input.files[0].name;
       zone.classList.add('has-file');
+      link.value = '';
+      formError.classList.remove('show');
     }
   }
   input.addEventListener('change', showFile);
+
+  link.addEventListener('input', () => {
+    if (link.value.trim() && input.files.length) {      // a link replaces a chosen file
+      input.value = '';
+      label.textContent = 'Choose a song or drop it here';
+      zone.classList.remove('has-file');
+    }
+    formError.classList.remove('show');
+  });
 
   ['dragenter', 'dragover'].forEach(e => zone.addEventListener(e, ev => {
     ev.preventDefault(); zone.classList.add('dragging');
@@ -101,7 +120,16 @@
     if (ev.dataTransfer.files.length) { input.files = ev.dataTransfer.files; showFile(); }
   });
 
-  form.addEventListener('submit', () => {
+  form.addEventListener('submit', ev => {
+    if (!input.files.length && !link.value.trim()) {
+      ev.preventDefault();
+      formError.classList.add('show');
+      return;
+    }
+    if (!input.files.length) {
+      document.getElementById('working-note').textContent =
+        'Downloading the audio, then separating drums and writing the score. This takes a few minutes.';
+    }
     form.classList.add('working');
     document.getElementById('submit-btn').disabled = true;
     document.getElementById('submit-label').textContent = 'Transcribing…';

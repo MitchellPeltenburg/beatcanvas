@@ -23,5 +23,10 @@ numpy==2.5.3
 pretty_midi==0.2.11.post0
 mido==1.3.3
 
+# YouTube links: downloader, its JavaScript runtime, and a bundled ffmpeg
+yt-dlp[default]==2026.12.12
+deno==2.9.9
+imageio-ffmpeg==0.8.2
+
 # Evaluation
 mir_eval==0.8.2
